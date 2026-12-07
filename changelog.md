@@ -1,3 +1,11 @@
+# v0.5.14-beta
+Arreglos del anti-lag (v0.5.13) a partir de una prueba real: **"Anti-lag: objetos por parte" no cambiaba el reparto**.
+- Las partes que se veian "casi todo el bucle" (mas del 92 %) se descartaban EN SILENCIO y quedaban fijas cerca de la camara: con un GIF corto o rapido salian muchas menos partes de las pedidas, daba igual el valor del ajuste. Ahora la entrada anticipada y la salida retrasada se **acortan solas** en bucles cortos y solo se deja fija la parte que de verdad no cabe (se avisa: "+ N fijas").
+- Reparto **equilibrado**: el GIF se divide en K = objetos / "objetos por parte" partes de tamano parecido, sin partir nunca un frame (32000 objetos con 8000 = 4 partes de ~8000; antes salian partes >= 8000 mas una cola sobrante). Un resto menor de un cuarto de parte se reparte entre las demas.
+- El mensaje final dice cuantas partes salieron y de cuantos objetos cada una (y cuantas quedaron fijas), para comprobar el ajuste.
+- El bucle minimo para el anti-lag baja de 1 s a 0,3 s.
+- Descripcion del ajuste aclarada. Nuevo `tests/chunk_test.cpp` (+ `tests/rich.gif`, 32 frames con ~32000 objetos): bajar / subir el valor cambia el numero de partes (metodos 3, 18 y 21, bucles de 3,2 s y 1,1 s).
+
 # v0.5.13-beta
 **Anti-lag por partes y anti-kick** (los dos ajustes del Video Importer), para todos los metodos del GIF Importer. Nuevos ajustes en la seccion "Anti-lag y anti-kick": `anti-lag`, `lag-chunk-objects`, `lag-lead`, `lag-far`, `lag-spread`, `lag-far-step`, `lag-far-max`, `anti-kick`, `anti-kick-max-cell` y `anti-kick-height`. Apagados por defecto: con ellos apagados la cadena es **identica byte a byte** a la de la v0.5.12 (comprobado con las 28 cadenas de los metodos 3, 8, 18-29 en Alpha y Toggle).
 - **Anti-lag** (`anti-lag`): los frames / capas se agrupan en partes de ~25000 objetos; solo las que se ven ahora estan cerca de la camara y las demas esperan lejos en X. Cada parte entra con un Move instantaneo antes de verse y se va con otro al terminar. Cada Move vive en su propio grupo y lo lanza el Spawn del bucle en su instante: los pasos de frames y su autocorreccion (segunda ejecucion) no cambian. Vale para los metodos 1-17 (con y sin canales), 18, 19 y 20-29; el planificador trabaja sobre el horario real (en que frames se ve cada grupo), asi que sirve igual para capas que se ven en varias rachas.

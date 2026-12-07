@@ -19,7 +19,7 @@
 namespace wlay = gdx::layout;
 
 namespace {
-    constexpr char const* kModVersion = "v0.5.13-beta";
+    constexpr char const* kModVersion = "v0.5.14-beta";
     constexpr float kPopupW = wlay::kW, kPopupH = wlay::kH;
     constexpr float kPrevSize = wlay::kPrevSize;
     constexpr int kMethodCount = int(gdx::Method::Ascii);          // metodos 1-17 (el ASCII no sirve para animar)
@@ -1182,7 +1182,14 @@ void GifPopup::finishBuild(std::shared_ptr<BuildJob> job) {
     char msg[160];
     std::snprintf(msg, sizeof msg, "GIF colocado: %d frames, %zu objetos, grupos %d-%d", N, count, p.baseGroup, p.baseGroup + groupCount - 1);
     std::string lagText;                                    // resultado del anti-lag / anti-kick
-    if (lagInfo.active) lagText = " | " + std::to_string(lagInfo.chunks) + " partes anti-lag";
+    if (lagInfo.active) {
+        lagText = " | " + std::to_string(lagInfo.chunks) + " partes anti-lag";
+        if (!lagInfo.partObjects.empty()) {                 // tamano real de las partes (frames enteros: se pasan o se quedan cortas unos pocos objetos)
+            const auto mm = std::minmax_element(lagInfo.partObjects.begin(), lagInfo.partObjects.end());
+            lagText += " (" + std::to_string(*mm.first) + (*mm.first == *mm.second ? "" : "-" + std::to_string(*mm.second)) + " objetos cada una)";
+        }
+        if (lagInfo.fixedParts > 0) lagText += " + " + std::to_string(lagInfo.fixedParts) + " fijas (se ven casi todo el bucle)";
+    }
     else if (lagInfo.requested) lagText = " | anti-lag NO aplicado: " + lagInfo.note;
     if (lagInfo.kickOn && !lagInfo.kickOk)
         Notification::create("Anti-kick: NO se pudo bajar de " + std::to_string(lagInfo.kickSafe) + " objetos por celda (max " + std::to_string(lagInfo.kickMaxCell) +
