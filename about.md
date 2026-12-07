@@ -7,3 +7,4 @@ Importa un **GIF animado** al editor de Geometry Dash. Cada frame se convierte e
 - Si el GIF tiene demasiados frames se reparten de forma uniforme conservando la duracion.
 
 En el editor los frames se ven superpuestos: **juega el nivel** para ver la animacion. Guarda antes de importar (no se puede deshacer).
+- Opcional (Ajustes): **anti-lag por partes** (solo ~25k objetos cerca de la camara; el resto espera lejos y entra con un Move) y **anti-kick** (evita que GD te expulse al cargar por demasiados objetos en una celda).

@@ -69,26 +69,36 @@ inline std::string buildGifStringCh(const std::vector<Result>& results, const Gi
     if (total == 0) return fail("Ningun frame genero objetos");
     out.reserve(total * 100 + size_t(gifTriggerCount(N) + int(palette.size())) * 90);
     const std::vector<int> zBands = detail::frameBands(results, p.eo.zBase);   // bandas de z disjuntas por frame (frame 0 arriba)
-    for (int i = 0; i < N; ++i) {
-        const Result& r = results[size_t(i)];
-        if (r.shapes.empty()) continue;
-        GdExportOptions eo = p.eo;
-        eo.groupStr = std::to_string(G0 + i);
-        eo.zBase = zBands[size_t(i)];
-        eo.monoFastPath = false;
-        ChannelMap cm = buildChannelMap(r);                          // orden de aparicion de los colores de ESTE frame -> canal global
-        eo.channels.assign(cm.colors.size(), 0);
-        for (size_t k = 0; k < cm.colors.size(); ++k) eo.channels[k] = chOf.at(lay::colKey(cm.colors[k][0], cm.colors[k][1], cm.colors[k][2]));
-        std::string s = toGdString(r, eo);
-        if (s.empty()) continue;
-        out += s; out += ';';
-    }
-    const size_t objEnd = out.size();
     const std::vector<int> src = detail::frameSources(results);          // frames vacios: se repite el anterior (sin hueco)
     const Result& r0 = results[size_t(src[0])];
-    GdSize sz = gdImageSize(r0, p.eo);
+    const GdSize sz = gdImageSize(r0, p.eo);
+    std::vector<detail::LagItem> items;                                  // objetos de cada frame en su grupo G_i (con anti-lag: ver emitItems)
+    for (int i = 0; i < N; ++i) {
+        if (results[size_t(i)].shapes.empty()) continue;
+        detail::LagItem it; it.group = G0 + i;
+        it.vis.assign(size_t(N), 0);
+        for (int f = 0; f < N; ++f) it.vis[size_t(f)] = src[size_t(f)] == i ? 1 : 0;
+        it.make = [&, i](double dx, double dy, int extra) {
+            const Result& r = results[size_t(i)];
+            GdExportOptions eo = p.eo;
+            eo.groupStr = std::to_string(G0 + i);
+            if (extra > 0) { eo.groupStr += '.'; eo.groupStr += std::to_string(extra); }
+            eo.originX += dx; eo.originY += dy;
+            eo.zBase = zBands[size_t(i)];
+            eo.monoFastPath = false;
+            ChannelMap cm = buildChannelMap(r);                          // orden de aparicion de los colores de ESTE frame -> canal global
+            eo.channels.assign(cm.colors.size(), 0);
+            for (size_t k = 0; k < cm.colors.size(); ++k) eo.channels[k] = chOf.at(lay::colKey(cm.colors[k][0], cm.colors[k][1], cm.colors[k][2]));
+            return toGdString(r, eo);
+        };
+        items.push_back(std::move(it));
+    }
+    detail::LagCtx lagCtx;
+    if (!detail::emitItems(out, items, p, plan, G0 + gifGroupCount(N), sz.w, lagCtx, errmsg)) return std::string();
+    const size_t objEnd = out.size();
     detail::TrigBoard board(detail::rowLeft(p.eo.originX - sz.w * 0.5, p.trigX), p.eo.originY + sz.h * 0.5 + 90.0);
     detail::emitFlatTriggers(out, p, plan, board, G0, F0, L, I, src);
+    detail::emitLagTriggers(out, p, board, lagCtx, L);                   // anti-lag: Spawn de entrada / salida de cada parte + sus Move
     double sx = p.trigX, sy = board.nextY();
     detail::addSpawn(out, p, sx, board.rowY(), L, 0, 0);          // arranque: lanza L
     detail::addSpawn(out, p, sx, board.rowY() + 30.0, I, 0, 0);   // y lanza I, justo ENCIMA (los dos de arranque van apilados)

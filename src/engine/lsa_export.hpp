@@ -110,32 +110,48 @@ inline std::string buildLsaString(const LsaAnim& A, const GifPlan& plan, const G
     const int I = S.hasI ? next++ : 0;
 
     std::string out; out.reserve(A.objectCount() * 100 + size_t(S.triggers) * 90);
-    // objetos
-    std::set<int> v0all;
+    Result dim; dim.aspect = float(A.W) / float(A.H);
+    const GdSize sz = gdImageSize(dim, p.eo);
+    // objetos: cada capa es un LagItem. Las capas dinamicas (con grupo) se ven solo en algunos frames; las demas van sin grupo (siempre cerca).
+    std::vector<detail::LagItem> items;
+    std::vector<Result> layerRes; layerRes.reserve(size_t(nL));                 // un Result por capa emitida (los items apuntan a ellos)
     for (int l = 0; l < nL; ++l) {
         const LsaLayer& ly = A.layers[size_t(l)];
         if (ly.shapes.empty()) continue;
         const bool visibleSomewhere = ly.always || S.isDyn[size_t(l)] || [&] { for (int f = 0; f < N; ++f) { auto& v = A.vis[size_t(f)]; if (std::find(v.begin(), v.end(), l) != v.end()) return true; } return false; }();
         if (!visibleSomewhere) continue;                                  // capa que nunca se ve: no se emite (sin grupo seria visible siempre)
-        Result r; r.rasterW = A.W; r.rasterH = A.H; r.aspect = float(A.W) / float(A.H); r.shapes = ly.shapes; r.colored = useCh;
-        GdExportOptions eo = p.eo;
-        eo.groupStr = gLayer[size_t(l)] > 0 ? std::to_string(gLayer[size_t(l)]) : std::string();
-        eo.zBase = p.eo.zBase + S.zBase[size_t(l)];
-        eo.monoFastPath = false;
-        if (useCh) {
-            ChannelMap cm = buildChannelMap(r);
-            eo.channels.assign(cm.colors.size(), 0);
-            for (size_t i = 0; i < cm.colors.size(); ++i) {
-                if (colMode) eo.channels[i] = A.firstChannel + std::min<int>(A.colorChannels - 1, int(cm.colors[i][0]) | (int(cm.colors[i][1]) << 8));
-                else eo.channels[i] = chOf.at(lay::colKey(cm.colors[i][0], cm.colors[i][1], cm.colors[i][2]));
-            }
+        layerRes.emplace_back(); Result& r = layerRes.back();
+        r.rasterW = A.W; r.rasterH = A.H; r.aspect = float(A.W) / float(A.H); r.shapes = ly.shapes; r.colored = useCh;
+        const int group = gLayer[size_t(l)];
+        detail::LagItem it; it.group = group;
+        if (group > 0) {                                                  // frames en que se ve la capa dinamica
+            it.vis.assign(size_t(N), 0);
+            for (int f = 0; f < N; ++f) { auto& v = A.vis[size_t(f)]; it.vis[size_t(f)] = std::find(v.begin(), v.end(), l) != v.end() ? 1 : 0; }
         }
-        std::string s = toGdString(r, eo);
-        if (!s.empty()) { out += s; out += ';'; }
+        const Result* rp = &r; const int zb = S.zBase[size_t(l)];
+        it.make = [&p, &A, &chOf, useCh, colMode, rp, group, zb](double dx, double dy, int extra) {
+            const Result& r = *rp;
+            GdExportOptions eo = p.eo;
+            eo.groupStr = group > 0 ? std::to_string(group) : std::string();
+            if (extra > 0) { if (!eo.groupStr.empty()) eo.groupStr += '.'; eo.groupStr += std::to_string(extra); }
+            eo.originX += dx; eo.originY += dy;
+            eo.zBase = p.eo.zBase + zb;
+            eo.monoFastPath = false;
+            if (useCh) {
+                ChannelMap cm = buildChannelMap(r);
+                eo.channels.assign(cm.colors.size(), 0);
+                for (size_t i = 0; i < cm.colors.size(); ++i) {
+                    if (colMode) eo.channels[i] = A.firstChannel + std::min<int>(A.colorChannels - 1, int(cm.colors[i][0]) | (int(cm.colors[i][1]) << 8));
+                    else eo.channels[i] = chOf.at(lay::colKey(cm.colors[i][0], cm.colors[i][1], cm.colors[i][2]));
+                }
+            }
+            return toGdString(r, eo);
+        };
+        items.push_back(std::move(it));
     }
+    detail::LagCtx lagCtx;
+    if (!detail::emitItems(out, items, p, plan, next, sz.w, lagCtx, errmsg)) return std::string();
     const size_t objEnd = out.size();
-    Result dim; dim.aspect = float(A.W) / float(A.H);
-    GdSize sz = gdImageSize(dim, p.eo);
     detail::TrigBoard board(detail::rowLeft(p.eo.originX - sz.w * 0.5, p.trigX), p.eo.originY + sz.h * 0.5 + 90.0);
     double x, y;
     int nColTrig = 0;                                                  // Color triggers lanzados por spawn: cuadricula compacta (pueden apilarse), no una fila interminable
@@ -169,6 +185,7 @@ inline std::string buildLsaString(const LsaAnim& A, const GifPlan& plan, const G
         for (int l : S.initHide) { board.atAlpha(x, y); detail::addAlpha(out, p, x, y, gLayer[size_t(l)], 0, I); }
         for (int c = 0; c < A.colorChannels; ++c) colorTrig(c, A.colorAt[0][size_t(c)], I);
     }
+    detail::emitLagTriggers(out, p, board, lagCtx, L);                 // anti-lag: Spawn de entrada / salida de cada parte + sus Move
     double sx = p.trigX; const double sy = board.nextY();
     detail::addSpawn(out, p, sx, board.rowY(), L, 0, 0);
     if (S.hasI) detail::addSpawn(out, p, sx, board.rowY() + 30.0, I, 0, 0);

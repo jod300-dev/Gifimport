@@ -13,11 +13,13 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
 #include "engine.hpp"
 #include "gdexport.hpp"
+#include "giflag.hpp"       // anti-lag (partes) y anti-kick
 #ifndef STBI_NO_STDIO
 #define STBI_NO_STDIO
 #endif
@@ -261,6 +263,10 @@ struct GifExportParams {
     // dibuja ni los procesa) en vez de seguir dibujandose con opacidad 0: menos carga al jugar.
     bool useToggle = false;
     int objectIdToggle = 1049;
+    // Anti-lag por partes y anti-kick (ver giflag.hpp). Con lag.enable = false y kick.on = false la cadena es EXACTAMENTE la de siempre.
+    LagParams lag;
+    KickParams kick;
+    LagInfo* lagOut = nullptr;        // si no es nulo, recibe el resultado de la planificacion (partes, grupos y triggers que suma, celdas de anti-kick)
 };
 
 namespace detail {
@@ -294,6 +300,104 @@ inline void addSpawn(std::string& s, const GifExportParams& p, double x, double 
     if (delay > 0) { s += ",63,"; appendNum(s, delay, 4); }
     if (ownGroup > 0) { s += ",62,1,87,1,57,"; s += std::to_string(ownGroup); }
     s += ';';
+}
+// Move instantaneo (duracion 0) del grupo `target`: (dx, dy) en unidades de GD (30 = 1 bloque). Siempre "spawn triggered" dentro de ownGroup.
+inline void addMove(std::string& s, const GifExportParams& p, double x, double y, int target, double dx, double dy, int ownGroup) {
+    addTriggerHead(s, p.lag.objectIdMove, x, y);
+    s += ",28,"; appendNum(s, dx, 2); s += ",29,"; appendNum(s, dy, 2);
+    s += ",10,0,51,"; s += std::to_string(target);
+    s += ",62,1,87,1,57,"; s += std::to_string(ownGroup); s += ';';
+}
+} // namespace detail
+
+// Triggers que suma el anti-lag como mucho (para reservarlos en el presupuesto de objetos): 2 Spawn + 2 Move por parte, y como mucho una parte por
+// grupo de frames / capas. Es una cota holgada: lo real lo da LagInfo::extraTriggers.
+inline int lagTriggerReserve(int frames, bool lagOn, bool kickOn) {
+    if (!lagOn && !kickOn) return 0;
+    return 4 * std::min(400, std::max(8, 2 * frames)) + 16;
+}
+
+namespace detail {
+// ---- Anti-lag / anti-kick: emision de los objetos y de los triggers de las partes (comun a los 5 exportadores) ----------------------------
+// Cada exportador describe sus grupos de objetos como LagItem (en el MISMO orden en que siempre los emitio) y llama a emitItems:
+//   * sin anti-lag ni anti-kick: exporta cada item tal cual (la cadena sale byte a byte igual que antes de existir el anti-lag);
+//   * con ellos: planifica las partes, desplaza los grupos que esperan lejos y les anade el grupo de su parte (un Move mueve la parte entera).
+// Despues del resto de triggers, el exportador llama a emitLagTriggers (Spawn de entrada / salida de cada parte + sus 2 Move).
+struct LagItem {
+    int group = 0;                                          // grupo propio (0 = sin grupo)
+    std::vector<char> vis;                                  // por frame: 1 si el grupo se ve en ese frame. Vacio = fijo (siempre cerca)
+    std::function<std::string(double, double, int)> make;   // exporta el item desplazado (dx, dy) y con un grupo extra (0 = ninguno); sin ';' final
+};
+struct LagCtx {
+    bool on = false;                                        // hay partes
+    lag::Plan plan;
+    int base = 0;                                           // primer grupo libre para las partes
+    int C(int k) const { return base + 3 * k; }             // grupo de la parte k (todos sus objetos lo llevan)
+    int MVin(int k) const { return base + 3 * k + 1; }      // grupo con el Move de entrada
+    int MVout(int k) const { return base + 3 * k + 2; }     // grupo con el Move de salida
+};
+
+inline bool emitItems(std::string& out, std::vector<LagItem>& items, const GifExportParams& p, const GifPlan& gp, int groupBase, double imageW,
+                      LagCtx& ctx, std::string* errmsg) {
+    ctx = LagCtx{}; ctx.base = groupBase;
+    LagInfo li;
+    if (!p.lag.enable && !p.kick.on) {
+        for (auto& it : items) { std::string s = it.make(0.0, 0.0, 0); if (!s.empty()) { out += s; out += ';'; } }
+        if (p.lagOut) *p.lagOut = li;
+        return true;
+    }
+    // pasada 1: cada item en su sitio (numero real de objetos y, con anti-kick, sus posiciones)
+    const int N = gp.count();
+    std::vector<std::string> s0(items.size());
+    std::vector<lag::Item> pi(items.size());
+    for (size_t i = 0; i < items.size(); ++i) {
+        s0[i] = items[i].make(0.0, 0.0, 0);
+        if (s0[i].empty()) continue;
+        size_t n = 1; for (char c : s0[i]) if (c == ';') ++n;
+        pi[i].objs = n;
+        if (int(items[i].vis.size()) == N) pi[i].vis = items[i].vis;
+        if (p.kick.on) lag::parseXY(s0[i], pi[i].xs, pi[i].ys);
+    }
+    lag::Timing tm; tm.t0.resize(size_t(N)); tm.dur.resize(size_t(N)); tm.total = gp.total;
+    { double t = 0; for (int f = 0; f < N; ++f) { tm.t0[size_t(f)] = t; tm.dur[size_t(f)] = gp.delay[size_t(f)]; t += gp.delay[size_t(f)]; } }
+    lag::Result R = lag::planAll(pi, tm, p.lag, p.kick, imageW, groupBase);
+    li = R.info;
+    if (R.plan.active) {
+        if (groupBase + 3 * R.plan.parts - 1 > 9999) {
+            if (errmsg) *errmsg = "No quedan grupos libres suficientes para las partes anti-lag (max. 9999)";
+            if (p.lagOut) *p.lagOut = li;
+            return false;
+        }
+        li.firstGroup = groupBase; li.extraGroups = 3 * R.plan.parts; li.moveTriggers = 2L * R.plan.parts;
+        li.extraTriggers = long(R.plan.ev.size()) + 2L * R.plan.parts;
+        ctx.on = true; ctx.plan = std::move(R.plan);
+    }
+    // pasada 2: los grupos de las partes (los que esperan lejos van desplazados; todos llevan el grupo de su parte)
+    for (size_t i = 0; i < items.size(); ++i) {
+        std::string s;
+        const int k = ctx.on ? ctx.plan.partOf[i] : -1;
+        if (k >= 0) {
+            const bool near0 = ctx.plan.startsNear[size_t(k)] != 0;
+            s = items[i].make(near0 ? 0.0 : ctx.plan.farX[size_t(k)], near0 ? 0.0 : ctx.plan.farY[size_t(k)], ctx.C(k));
+        } else {
+            s = std::move(s0[i]);
+        }
+        if (!s.empty()) { out += s; out += ';'; }
+    }
+    if (p.lagOut) *p.lagOut = li;
+    return true;
+}
+
+// Spawn de entrada / salida de cada parte (en su instante, dentro del bucle L) y los 2 Move de cada una. Los Spawn van en la fila de los Spawn y los
+// Move en la fila de los Alpha / Toggle: siguen las filas de siempre (x creciente, sin huecos).
+inline void emitLagTriggers(std::string& out, const GifExportParams& p, TrigBoard& board, const LagCtx& ctx, int L) {
+    if (!ctx.on) return;
+    double x, y;
+    for (const lag::Ev& e : ctx.plan.ev) { board.atSpawn(x, y); addSpawn(out, p, x, y, e.in ? ctx.MVin(e.part) : ctx.MVout(e.part), e.t, L); }
+    for (int k = 0; k < ctx.plan.parts; ++k) {
+        board.atAlpha(x, y); addMove(out, p, x, y, ctx.C(k), -ctx.plan.farX[size_t(k)], -ctx.plan.farY[size_t(k)], ctx.MVin(k));
+        board.atAlpha(x, y); addMove(out, p, x, y, ctx.C(k), +ctx.plan.farX[size_t(k)], +ctx.plan.farY[size_t(k)], ctx.MVout(k));
+    }
 }
 } // namespace detail
 
@@ -360,26 +464,36 @@ inline std::string buildGifString(const std::vector<Result>& results, const GifP
     // editor se vea limpio; en el juego solo hay un frame visible a la vez, asi que el orden entre frames no importa.
     const std::vector<int> zBands = detail::frameBands(results, p.eo.zBase);
 
-    // --- objetos de cada frame, cada uno en su grupo G_i
+    // --- objetos de cada frame, cada uno en su grupo G_i (con anti-lag: los grupos que esperan lejos van desplazados y llevan el grupo de su parte)
+    const std::vector<int> src = detail::frameSources(results);          // frames vacios: se repite el anterior (sin hueco)
+    const Result& r0 = results[size_t(src[0])];
+    const GdSize sz = gdImageSize(r0, p.eo);
+    std::vector<detail::LagItem> items;
     for (int i = 0; i < N; ++i) {
-        const Result& r = results[size_t(i)];
-        if (r.shapes.empty()) continue;
-        GdExportOptions eo = p.eo;
-        eo.groupStr = std::to_string(G0 + i);
-        eo.zBase = zBands[size_t(i)];
-        eo.monoFastPath = r.mono && !r.colored;
-        std::string s = toGdString(r, eo);
-        if (s.empty()) continue;
-        out += s; out += ';';
+        if (results[size_t(i)].shapes.empty()) continue;
+        detail::LagItem it; it.group = G0 + i;
+        it.vis.assign(size_t(N), 0);
+        for (int f = 0; f < N; ++f) it.vis[size_t(f)] = src[size_t(f)] == i ? 1 : 0;
+        it.make = [&, i](double dx, double dy, int extra) {
+            const Result& r = results[size_t(i)];
+            GdExportOptions eo = p.eo;
+            eo.groupStr = std::to_string(G0 + i);
+            if (extra > 0) { eo.groupStr += '.'; eo.groupStr += std::to_string(extra); }
+            eo.originX += dx; eo.originY += dy;
+            eo.zBase = zBands[size_t(i)];
+            eo.monoFastPath = r.mono && !r.colored;
+            return toGdString(r, eo);
+        };
+        items.push_back(std::move(it));
     }
+    detail::LagCtx lagCtx;
+    if (!detail::emitItems(out, items, p, plan, G0 + gifGroupCount(N), sz.w, lagCtx, errmsg)) return std::string();
 
     // --- triggers (se mueven al principio de la cadena al final: ver triggersFirst)
     const size_t objEnd = out.size();
-    const std::vector<int> src = detail::frameSources(results);          // frames vacios: se repite el anterior (sin hueco)
-    const Result& r0 = results[size_t(src[0])];
-    GdSize sz = gdImageSize(r0, p.eo);
     detail::TrigBoard board(detail::rowLeft(p.eo.originX - sz.w * 0.5, p.trigX), p.eo.originY + sz.h * 0.5 + 90.0);
     detail::emitFlatTriggers(out, p, plan, board, G0, F0, L, I, src);
+    detail::emitLagTriggers(out, p, board, lagCtx, L);                  // anti-lag: Spawn de entrada / salida de cada parte + sus Move
     // arranque (triggers de posicion): lanzan L e I
     double sx = p.trigX, sy = board.nextY();
     detail::addSpawn(out, p, sx, board.rowY(), L, 0, 0);          // arranque: lanza L

@@ -19,7 +19,7 @@
 namespace wlay = gdx::layout;
 
 namespace {
-    constexpr char const* kModVersion = "v0.5.12-beta";
+    constexpr char const* kModVersion = "v0.5.13-beta";
     constexpr float kPopupW = wlay::kW, kPopupH = wlay::kH;
     constexpr float kPrevSize = wlay::kPrevSize;
     constexpr int kMethodCount = int(gdx::Method::Ascii);          // metodos 1-17 (el ASCII no sirve para animar)
@@ -530,7 +530,7 @@ gdx::LayeredOptions GifPopup::makeLayeredOptions() const {
     lo.perFrame = m_perFrame;
     lo.tree = treeMode();
     lo.method = lsaKind();                                          // 0 = metodos 18/19; 1..10 = metodos 20..29
-    lo.maxTotal = maxTotal();
+    lo.maxTotal = std::max(200, maxTotal() - lagReserve(m_gif ? makePlan().count() : m_maxFrames));   // los Move del anti-lag tambien cuentan
     lo.tol = std::clamp(int(mod->getSettingValue<int>("layered-tolerance")), 8, 80);
     lo.denoise = mod->getSettingValue<bool>("layered-denoise");
     lo.painter = mod->getSettingValue<bool>("layered-rotated") ? 1 : 0;
@@ -574,9 +574,15 @@ gdx::GifPlan GifPopup::makePlan() const {
     return gdx::planFrames(*m_gif, m_maxFrames, speed, minDelay);
 }
 
+// Triggers que reserva el anti-lag / anti-kick (ajustes "anti-lag" y "anti-kick") en el presupuesto de objetos: 2 Spawn + 2 Move por parte.
+int GifPopup::lagReserve(int frames) const {
+    auto* mod = Mod::get();
+    return gdx::lagTriggerReserve(frames, mod->getSettingValue<bool>("anti-lag"), mod->getSettingValue<bool>("anti-kick"));
+}
+
 // Objetos por frame realmente usados: el pedido, recortado para no pasar del tope total.
 int GifPopup::effectivePerFrame(int frames) const {
-    return gdx::gifPerFrameBudget(m_perFrame, frames, maxTotal(), m_chan ? paletteSize() : 0);   // + 1 Color trigger por canal
+    return gdx::gifPerFrameBudget(m_perFrame, frames, maxTotal(), (m_chan ? paletteSize() : 0) + lagReserve(frames));   // + 1 Color trigger por canal + los Move del anti-lag
 }
 
 void GifPopup::scheduleRecompute() {
@@ -937,10 +943,10 @@ std::string GifPopup::settingsText() const {
     auto* mod = Mod::get();
     std::ostringstream st;
     st << "[ajustes del mod]\n";
-    for (const char* k : {"max-total-objects", "first-group", "threads", "max-raster", "alpha-threshold", "color-channel", "black-channel", "white-channel", "layered-tolerance", "layered-palette-size"})
+    for (const char* k : {"max-total-objects", "first-group", "threads", "lag-chunk-objects", "lag-far", "lag-far-step", "lag-far-max", "anti-kick-max-cell", "anti-kick-height", "max-raster", "alpha-threshold", "color-channel", "black-channel", "white-channel", "layered-tolerance", "layered-palette-size"})
         st << k << " = " << mod->getSettingValue<int>(k) << "\n";
-    for (const char* k : {"speed", "min-delay", "bleed", "layered-reuse"}) st << k << " = " << mod->getSettingValue<double>(k) << "\n";
-    for (const char* k : {"triggers-at-start", "flip-rotation", "select-after", "invert-ink", "layered-rotated", "layered-denoise", "use-toggles", "save-report", "ui-dump", "ui-dump-auto", "ui-dump-scene"})
+    for (const char* k : {"speed", "min-delay", "lag-lead", "bleed", "layered-reuse"}) st << k << " = " << mod->getSettingValue<double>(k) << "\n";
+    for (const char* k : {"triggers-at-start", "flip-rotation", "select-after", "invert-ink", "layered-rotated", "layered-denoise", "use-toggles", "anti-lag", "lag-spread", "anti-kick", "save-report", "ui-dump", "ui-dump-auto", "ui-dump-scene"})
         st << k << " = " << (mod->getSettingValue<bool>(k) ? "true" : "false") << "\n";
     for (const char* k : {"place-mode", "quality", "compute-effort", "layered-mode", "layered-flat"}) st << k << " = " << mod->getSettingValue<std::string>(k) << "\n";
     st << "[ventana]\nindice de metodo = " << m_method << " (metodo " << (m_method + 1) << ")\nobjetos por frame = " << m_perFrame << "\nlado largo (u) = " << m_sizeU
@@ -1071,6 +1077,19 @@ void GifPopup::finishBuild(std::shared_ptr<BuildJob> job) {
     gdx::GifExportParams p;
     p.eo = makeExportOptions();
     p.useToggle = mod->getSettingValue<bool>("use-toggles");      // Toggle triggers en vez de Alpha triggers
+    // anti-lag por partes y anti-kick (mismos ajustes y mismo reparto que el Video Importer)
+    p.lag.enable = mod->getSettingValue<bool>("anti-lag");
+    p.lag.chunkObjects = std::clamp(int(mod->getSettingValue<int>("lag-chunk-objects")), 500, 200000);
+    p.lag.leadSeconds = std::clamp(mod->getSettingValue<double>("lag-lead"), 0.1, 3.0);
+    p.lag.farDistance = std::clamp(double(mod->getSettingValue<int>("lag-far")), 1500.0, 300000.0);
+    p.lag.spread = mod->getSettingValue<bool>("lag-spread");
+    p.lag.farStep = std::clamp(double(mod->getSettingValue<int>("lag-far-step")), 500.0, 200000.0);
+    p.lag.farMax = std::clamp(double(mod->getSettingValue<int>("lag-far-max")), 5000.0, 1000000.0);
+    p.kick.on = mod->getSettingValue<bool>("anti-kick");
+    p.kick.safeCell = std::clamp(int(mod->getSettingValue<int>("anti-kick-max-cell")), 200, 4000);
+    p.kick.maxY = std::clamp(double(mod->getSettingValue<int>("anti-kick-height")) * 30.0, 3000.0, 150000.0);
+    gdx::LagInfo lagInfo;
+    p.lagOut = &lagInfo;
     CCPoint origin = placementOrigin();
     p.eo.originX = origin.x;
     p.eo.originY = origin.y;
@@ -1151,6 +1170,8 @@ void GifPopup::finishBuild(std::shared_ptr<BuildJob> job) {
         count = job->layered->objectCount() + size_t(gdx::animTriggerCount(*job->layered));
         groupCount = gdx::animGroupCount(*job->layered);
     }
+    count += size_t(lagInfo.extraTriggers);                // Spawn y Move de las partes anti-lag
+    groupCount += lagInfo.extraGroups;                     // 3 grupos por parte
     if (long(count) > long(this->editorRoom())) {          // GD cortaria la cadena y se perderian objetos: mejor no colocar nada
         char em[200];
         std::snprintf(em, sizeof em, "El GIF necesita %zu objetos y en el editor solo caben %d mas (limite 200000). Baja los objetos por frame o los frames.", count, this->editorRoom());
@@ -1160,8 +1181,20 @@ void GifPopup::finishBuild(std::shared_ptr<BuildJob> job) {
     }
     char msg[160];
     std::snprintf(msg, sizeof msg, "GIF colocado: %d frames, %zu objetos, grupos %d-%d", N, count, p.baseGroup, p.baseGroup + groupCount - 1);
-    this->saveDiagnostics(job, p, str, "");
-    this->startPlacement(str, count, std::string(msg) + (p.useToggle ? " | con Toggle triggers" : ""));
+    std::string lagText;                                    // resultado del anti-lag / anti-kick
+    if (lagInfo.active) lagText = " | " + std::to_string(lagInfo.chunks) + " partes anti-lag";
+    else if (lagInfo.requested) lagText = " | anti-lag NO aplicado: " + lagInfo.note;
+    if (lagInfo.kickOn && !lagInfo.kickOk)
+        Notification::create("Anti-kick: NO se pudo bajar de " + std::to_string(lagInfo.kickSafe) + " objetos por celda (max " + std::to_string(lagInfo.kickMaxCell) +
+                             "). Riesgo de expulsion al jugar. " + lagInfo.kickNote, NotificationIcon::Error, 12.f)->show();
+    if (lagInfo.kickOn) {
+        char kk[220];
+        std::snprintf(kk, sizeof kk, " | anti-kick: celda max %ld (limite GD %d, exigido %d)%s", lagInfo.kickMaxCell, lagInfo.kickLimit, lagInfo.kickSafe,
+                      lagInfo.kickOk ? " OK" : (" ¡RIESGO DE EXPULSION! " + lagInfo.kickNote).c_str());
+        lagText += kk;
+    }
+    this->saveDiagnostics(job, p, str, lagText.empty() ? std::string() : "anti-lag / anti-kick:" + lagText);
+    this->startPlacement(str, count, std::string(msg) + (p.useToggle ? " | con Toggle triggers" : "") + lagText);
     this->onClose(nullptr);
 }
 
@@ -1180,6 +1213,8 @@ void GifPopup::onInfo(CCObject*) {
         "<cg>Metodo 19 (arbol de deltas)</c>: cada frame se predice del <cy>frame mas parecido</c> y solo pinta lo que cambia. Es el de mas calidad por objeto.\n\n"
         "<cg>Metodo 18 (capas)</c>: lo quieto se traza <cy>una sola vez</c>, mas unas poses de reposo y, por frame, <cy>solo lo que cambia</c>. "
         "\"Objetos por frame\" x frames es el total que se reparte entre las capas: mas nitidez con los mismos objetos.\n\n"
+        "<cg>Anti-lag y anti-kick</c> (Ajustes): con <cy>Anti-lag</c> los frames / capas se reparten en <cy>partes</c> y solo las que se ven ahora estan cerca de la camara (el resto espera lejos y entra con un Move): menos objetos que recorrer al jugar, misma animacion.\n"
+        "<cy>Anti-kick</c> simula las celdas de 100x100 u que mira GD al cargar y reparte las partes para que ninguna pase del maximo (GD expulsa del nivel a 8000 objetos por celda).\n\n"
         "No se puede deshacer: <cr>guarda antes</c>.",
         "OK"
     )->show();

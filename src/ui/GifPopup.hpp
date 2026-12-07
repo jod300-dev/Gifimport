@@ -103,6 +103,7 @@ protected:
     gdx::GdExportOptions makeExportOptions() const;
     gdx::GifPlan makePlan() const;
     int effectivePerFrame(int frames) const;
+    int lagReserve(int frames) const;                        // triggers que reserva el anti-lag / anti-kick (ajustes) en el presupuesto
     int maxTotal() const;
     int editorRoom() const;                                  // objetos que aun caben en el editor (limite de GD - los que ya hay)
     void startPlacement(std::string const& chain, size_t objectCount, std::string const& doneMsg);   // coloca por tandas (no congela ni revienta)

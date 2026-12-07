@@ -145,7 +145,7 @@ inline ChainStats scanChain(const std::string& chain, std::string& objTsv, std::
                     ++S.triggers;
                     const int tgt = kv.count(51) ? int(num(kv[51])) : 0; const bool spawnTrig = kv.count(62) && num(kv[62]) != 0;
                     for (int g : groups) { S.trigGroups.insert(g); if (spawnTrig) S.ownGroups.insert(g); }
-                    if ((id == 1007 || id == 1268 || id == 1049) && tgt > 0) S.targeted.insert(tgt);
+                    if ((id == 1007 || id == 1268 || id == 1049 || id == 901) && tgt > 0) S.targeted.insert(tgt);       // 901 = Move del anti-lag (mueve el grupo de una parte)
                     if (id == 899 && kv.count(23)) S.chanColored.insert(int(num(kv[23])));
                     const int own = groups.empty() ? 0 : groups[0];
                     if (id == 1268) { char b2[64]; std::snprintf(b2, sizeof b2, "%d@%s", tgt, kv.count(63) ? kv[63].c_str() : "0"); S.spawnsOf[own].push_back(b2); }

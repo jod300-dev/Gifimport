@@ -1040,20 +1040,33 @@ inline std::string buildLayeredString(const LayeredAnim& a, const GifPlan& plan,
     std::string out;
     out.reserve(a.objectCount() * 100 + size_t(S.triggers) * 90);
 
-    auto emit = [&](const Result& r, int group, int zTier) {
+    const GdSize sz = gdImageSize(a.still, p.eo);
+    // Cada capa es un LagItem (mismo orden de siempre: fondo, rests, parches). `vis` = frames en que se ve (vacio = sin grupo: siempre cerca).
+    std::vector<detail::LagItem> items;
+    auto emit = [&](const Result& r, int group, int zTier, std::vector<char> vis) {
         if (r.shapes.empty()) return;
-        GdExportOptions eo = p.eo;
-        eo.groupStr = group > 0 ? std::to_string(group) : std::string();
-        eo.zBase = p.eo.zBase + zTier;
-        eo.monoFastPath = false;
-        if (useCh) {                                               // orden de aparicion de los colores de ESTA capa -> canal global
-            ChannelMap cm = buildChannelMap(r);
-            eo.channels.assign(cm.colors.size(), 0);
-            for (size_t i = 0; i < cm.colors.size(); ++i) eo.channels[i] = chOf.at(lay::colKey(cm.colors[i][0], cm.colors[i][1], cm.colors[i][2]));
-        }
-        std::string s = toGdString(r, eo);
-        if (!s.empty()) { out += s; out += ';'; }
+        detail::LagItem it; it.group = group; it.vis = std::move(vis);
+        const Result* rp = &r;
+        it.make = [&p, &chOf, useCh, rp, group, zTier](double dx, double dy, int extra) {
+            const Result& r = *rp;
+            GdExportOptions eo = p.eo;
+            eo.groupStr = group > 0 ? std::to_string(group) : std::string();
+            if (extra > 0) { if (!eo.groupStr.empty()) eo.groupStr += '.'; eo.groupStr += std::to_string(extra); }
+            eo.originX += dx; eo.originY += dy;
+            eo.zBase = p.eo.zBase + zTier;
+            eo.monoFastPath = false;
+            if (useCh) {                                               // orden de aparicion de los colores de ESTA capa -> canal global
+                ChannelMap cm = buildChannelMap(r);
+                eo.channels.assign(cm.colors.size(), 0);
+                for (size_t i = 0; i < cm.colors.size(); ++i) eo.channels[i] = chOf.at(lay::colKey(cm.colors[i][0], cm.colors[i][1], cm.colors[i][2]));
+            }
+            return toGdString(r, eo);
+        };
+        items.push_back(std::move(it));
     };
+    // frames en que se ve cada rest / parche segun el horario (el mismo que usan los pasos F_i)
+    auto restVis = [&](int k) { std::vector<char> v(size_t(N), 0); for (int f = 0; f < N; ++f) v[size_t(f)] = (a.restOf[size_t(f)] >= 0 && S.restLayer[size_t(a.restOf[size_t(f)])] == k) ? 1 : 0; return v; };
+    auto patchVis = [&](int j) { std::vector<char> v(size_t(N), 0); for (int f = 0; f < N; ++f) v[size_t(f)] = S.patchLayer[size_t(f)] == j ? 1 : 0; return v; };
     // z-order: fondo < rests < parches, y cada rest/parche en su PROPIA banda de z (disjuntas; la mas alta = la primera). Asi las capas
     // que no estan visibles a la vez nunca se intercalan entre si, ni siquiera apiladas en el editor. Si no cabe (> 30000) se comparte.
     std::vector<int> zRestB(size_t(std::max(K, 0)), a.zRest), zPatchB(size_t(N), a.zPatch);
@@ -1067,13 +1080,14 @@ inline std::string buildLayeredString(const LayeredAnim& a, const GifPlan& plan,
             for (int i = N - 1; i >= 0; --i) { zPatchB[size_t(i)] = int(acc); acc += lay::maxZ(a.patches[size_t(i)]) + 1; }
         }
     }
-    emit(a.still, 0, 0);
-    for (int k = 0; k < K; ++k) emit(a.rests[size_t(k)], gRest[size_t(k)], zRestB[size_t(k)]);
-    for (int i = 0; i < N; ++i) emit(a.patches[size_t(i)], gPatch[size_t(i)], zPatchB[size_t(i)]);
+    emit(a.still, 0, 0, {});
+    for (int k = 0; k < K; ++k) emit(a.rests[size_t(k)], gRest[size_t(k)], zRestB[size_t(k)], gRest[size_t(k)] > 0 ? restVis(k) : std::vector<char>());
+    for (int i = 0; i < N; ++i) emit(a.patches[size_t(i)], gPatch[size_t(i)], zPatchB[size_t(i)], gPatch[size_t(i)] > 0 ? patchVis(i) : std::vector<char>());
+    detail::LagCtx lagCtx;
+    if (!detail::emitItems(out, items, p, plan, next, sz.w, lagCtx, errmsg)) return std::string();
 
     // --- triggers (se mueven al principio de la cadena al final: ver triggersFirst)
     const size_t objEnd = out.size();
-    GdSize sz = gdImageSize(a.still, p.eo);
     detail::TrigBoard board(detail::rowLeft(p.eo.originX - sz.w * 0.5, p.trigX), p.eo.originY + sz.h * 0.5 + 90.0);
     auto posA = [&](double& x, double& y) { board.atAlpha(x, y); };
     auto posS = [&](double& x, double& y) { board.atSpawn(x, y); };
@@ -1120,6 +1134,7 @@ inline std::string buildLayeredString(const LayeredAnim& a, const GifPlan& plan,
         for (int k : S.initHideRest)  { posA(x, y); detail::addAlpha(out, p, x, y, gRest[size_t(k)], 0, I); }
     }
     board.newBlock();
+    detail::emitLagTriggers(out, p, board, lagCtx, L);                 // anti-lag: Spawn de entrada / salida de cada parte + sus Move
     double sx = p.trigX, sy = board.nextY();
     detail::addSpawn(out, p, sx, board.rowY(), L, 0, 0);          // arranque: lanza L
     if (hasI) detail::addSpawn(out, p, sx, board.rowY() + 30.0, I, 0, 0);   // y lanza I, justo ENCIMA (los dos de arranque van apilados)
