@@ -102,6 +102,7 @@ inline std::string buildGifStringCh(const std::vector<Result>& results, const Gi
     double sx = p.trigX, sy = board.nextY();
     detail::addSpawn(out, p, sx, board.rowY(), L, 0, 0);          // arranque: lanza L
     detail::addSpawn(out, p, sx, board.rowY() + 30.0, I, 0, 0);   // y lanza I, justo ENCIMA (los dos de arranque van apilados)
+    detail::emitLagStart(out, p, board, lagCtx, sx);              // anti-lag: partes que empiezan cerca pero se colocaron lejos
     appendColorTriggers(out, palette, kFirstColorChannel, p.trigX, sy);
     detail::triggersFirst(out, objEnd);
     if (!out.empty() && out.back() == ';') out.pop_back();

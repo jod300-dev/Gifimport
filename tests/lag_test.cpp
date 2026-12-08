@@ -39,7 +39,7 @@ int main(int argc, char** argv) {
     GifData g = decodeGif(b.data(), b.size());
     if (!g.ok()) { std::cout << "FALLO: GIF no valido\n"; return 1; }
     const int budget = argc > 2 ? atoi(argv[2]) : 150, nfr = argc > 3 ? atoi(argv[3]) : 30;
-    GifPlan plan = planFrames(g, nfr, 1.0, 0.03);
+    GifPlan plan = planFrames(g, nfr, getenv("SPEED") ? atof(getenv("SPEED")) : 1.0, 0.03);   // SPEED=8: bucle corto (el anti-lag antes se descartaba por debajo de ~1 s)
     const int N = plan.count(); const double T = plan.total;
     std::vector<double> t0(size_t(N), 0.0); for (int i = 1; i < N; ++i) t0[size_t(i)] = t0[size_t(i - 1)] + plan.delay[size_t(i - 1)];
     const int W = 96, H = 96; const double ppu = 0.16;
@@ -87,9 +87,10 @@ int main(int argc, char** argv) {
             const double dpsnr = std::abs(avg[0] - avg[1]) / std::max(1, cnt);
             std::printf("%s v%d: PSNR sin %.1f con %.1f | cerca de camara max %ld -> %ld | partes %d, Move/4 vueltas %ld (max %ld objs/tick), deriva %.3f\n", tag, variant, avg[0] / cnt, avg[1] / cnt, maxNear[0], maxNear[1], li.chunks, moves, maxMoved, drift);
             if (dpsnr > 0.3 || drift > 1e-6) { std::cout << "   FALLO (dPSNR " << dpsnr << ", deriva " << drift << ")\n"; ok = false; }
+            // bucle corto (< 1,6 s): las capas que se acumulan siguen cerca casi todo el bucle; las partes se hacen igual, solo se exige que no empeore
             // metodo 19 (arbol de deltas): cada capa sigue visible hasta el final de su rama, asi que al final del bucle se ven TODAS a la vez y no hay
             // nada que alejar en ese instante: solo se exige que no empeore. En los demas metodos tiene que bajar.
-            if (variant == 0 && (mi == 18 ? maxNear[1] > maxNear[0] : maxNear[1] >= maxNear[0])) { std::cout << "   FALLO no baja el numero de objetos cerca de la camara\n"; ok = false; }
+            if (variant == 0 && ((mi == 18 || T < 1.6) ? maxNear[1] > maxNear[0] : maxNear[1] >= maxNear[0])) { std::cout << "   FALLO no baja el numero de objetos cerca de la camara\n"; ok = false; }
         }
         if (!ok) ++fails;
     }

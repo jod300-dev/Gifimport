@@ -45,6 +45,10 @@ struct LagParams {
     double farMaxY = 20000.0;         // altura maxima (u) de la cuadricula: si no cabe en filas, se ensancha en X
     double farStepMin = 0.0;          // separacion MINIMA entre partes con spread (anti-kick: ancho de la imagen + margen), aunque pase de farMax
     int objectIdMove = 901;
+    // Colocacion INICIAL (editor / lo que cuenta GD al cargar): con false solo queda cerca la parte que se ve en el frame 0; el resto de las
+    // partes que empiezan cerca de la camara (por la anticipacion / salida del bucle) se colocan lejos, como las demas, y un Spawn de arranque
+    // lanza su Move de entrada en el instante 0. Con true (anti-kick) TODAS las partes se colocan lejos.
+    bool allFarAtStart = false;
 };
 
 // Anti-kick (parametros; los pone la ventana a partir de los ajustes).
@@ -68,6 +72,11 @@ struct LagInfo {
     double farDist = 0;
     std::vector<long> partObjects;    // objetos de cada parte (para el mensaje final)
     int fixedParts = 0;               // partes que se ven casi todo el bucle y no se mueven (no ahorran nada)
+    int wantedParts = 0;              // partes que salian segun "objetos por parte" (las que de verdad se alejan son `chunks`; la diferencia son `fixedParts`)
+    long movableObjects = 0;          // objetos que se reparten en partes (los que se pueden alejar)
+    long startNearObjects = 0;        // objetos que quedan cerca del origen al COLOCAR (fijos + partes que se ven en el frame 0)
+    int startMoves = 0;               // Spawn de arranque que traen su parte al instante 0 (partes cerca al empezar el bucle pero colocadas lejos)
+    long fixedObjects = 0;            // objetos que NO se pueden alejar (se ven todo el bucle, fondo, base...) o que estan en partes fijas
     std::string note;                 // por que no se aplico (si se pidio y no se pudo)
     // Anti-kick: resultado de la simulacion de las celdas de 100x100 u (la colocacion INICIAL, la que mira GD al cargar)
     bool kickOn = false, kickOk = true;
@@ -149,11 +158,16 @@ struct Plan {
     std::string note;
     int parts = 0;
     std::vector<int> partOf;          // por item: parte (0..parts-1) o -1 (fijo: nunca se mueve)
-    std::vector<char> startsNear;     // por parte: al empezar cada vuelta esta cerca (se coloca en el origen)
+    std::vector<char> startsNear;     // por parte: al empezar cada vuelta (en regimen) esta cerca
+    std::vector<char> placedNear;     // por parte: se COLOCA cerca del origen (solo si se ve en el frame 0 y no hay anti-kick); las demas se colocan lejos
+    std::vector<int> startIn;         // partes que empiezan cerca pero se colocan lejos: un Spawn de arranque lanza su Move de entrada en t = 0
     std::vector<double> farX, farY;   // por parte: desplazamiento de espera
     std::vector<Ev> ev;               // ordenados por t
     std::vector<long> partObjs;       // objetos de cada parte
     int fixedParts = 0;               // partes que no se pueden alejar (se ven casi todo el bucle)
+    int wantedParts = 0;              // partes pedidas por el reparto (antes de descartar las que no caben en el bucle)
+    long movableObjs = 0;             // objetos de los grupos que se repartieron en partes
+    long fixedObjs = 0;               // objetos que se quedan cerca de la camara todo el bucle
     double farDist = 0;
 };
 
@@ -171,6 +185,42 @@ inline double runStart(const Timing& tm, const Run& r) { return tm.t0[size_t(r.a
 inline double runEnd(const Timing& tm, const Run& r) { return tm.t0[size_t(r.b)] + tm.dur[size_t(r.b)]; }
 } // namespace detail
 
+// Reparte los pesos `w` (objetos de cada grupo, ya en orden) en EXACTAMENTE K partes contiguas lo mas parejas posible: minimiza la suma de
+// (objetos de la parte - total / K)^2 (un grupo nunca se parte). Devuelve el indice de parte de cada grupo, o vacio si no hay reparto (K > grupos).
+// Programacion dinamica con ventana: una parte no se estira a mas de ~1,7 veces lo ideal (salvo un grupo suelto, que puede ser mas grande).
+inline std::vector<int> balancedParts(const std::vector<size_t>& w, size_t K) {
+    const size_t M = w.size();
+    std::vector<int> out;
+    if (K < 1 || K > M) return out;
+    std::vector<double> S(M + 1, 0.0);
+    for (size_t i = 0; i < M; ++i) S[i + 1] = S[i] + double(w[i]);
+    const double T = S[M] / double(K), win = 1.7 * T;
+    const double INF = 1e300;
+    std::vector<std::vector<double>> f(K + 1, std::vector<double>(M + 1, INF));
+    std::vector<std::vector<int>> from(K + 1, std::vector<int>(M + 1, -1));
+    f[0][0] = 0.0;
+    for (size_t k = 1; k <= K; ++k) {
+        for (size_t j = k; j <= M; ++j) {                       // las partes 1..k cubren los grupos 0..j-1
+            for (size_t i = j; i-- > k - 1;) {                  // la parte k = grupos i..j-1
+                const double sum = S[j] - S[i];
+                if (j - i > 1 && sum > win) break;              // ventana (un grupo suelto siempre vale)
+                if (f[k - 1][i] >= INF) continue;
+                const double c = f[k - 1][i] + (sum - T) * (sum - T);
+                if (c < f[k][j]) { f[k][j] = c; from[k][j] = int(i); }
+            }
+        }
+    }
+    if (f[K][M] >= INF) return out;
+    out.assign(M, 0);
+    size_t j = M;
+    for (size_t k = K; k >= 1; --k) {
+        const size_t i = size_t(from[k][j]);
+        for (size_t g = i; g < j; ++g) out[g] = int(k - 1);
+        j = i;
+    }
+    return out;
+}
+
 // Agrupa los items en partes y calcula cuando entra y sale cada una. `chunkObjects` = objetos por parte (anti-kick lo va reduciendo).
 inline Plan planParts(const std::vector<Item>& items, const Timing& tm, const LagParams& lp, int chunkObjects, double imageWidthUnits) {
     Plan pl;
@@ -178,8 +228,16 @@ inline Plan planParts(const std::vector<Item>& items, const Timing& tm, const La
     pl.partOf.assign(size_t(M), -1);
     if (!lp.enable) { pl.note = "desactivado"; return pl; }
     if (N < 2 || tm.total < 0.3) { pl.note = "el GIF dura muy poco (menos de 0,3 s)"; return pl; }
-    const double lead = std::max(0.05, lp.leadSeconds), guard = std::max(0.05, lp.guardSeconds);
+    double lead = std::max(0.05, lp.leadSeconds), guard = std::max(0.05, lp.guardSeconds);
+    // BUCLES CORTOS: con un bucle de menos de ~1,6 s la entrada (0,5 s) + la salida (0,15 s) ocupaban casi todo el bucle y TODAS las partes se
+    // descartaban en silencio ("se ven casi todo el bucle"), da igual lo que pusieras en "objetos por parte". Ahora se encogen a como mucho el 40 %
+    // del bucle (minimos 0,08 s y 0,05 s: GD necesita unos fotogramas para ejecutar el Move antes de que se vea / se oculte el frame).
+    if (lead + guard > 0.40 * tm.total) {
+        const double sc = (0.40 * tm.total) / (lead + guard);
+        lead = std::max(0.08, lead * sc); guard = std::max(0.05, guard * sc);
+    }
     const double minGap = lead + guard + 0.05;                    // dos rachas mas juntas que esto se unen en una sola
+    const double awayMin = std::max(0.08, 0.15 * tm.total);       // una parte esta lejos, como minimo, este tiempo por vuelta (para que el Move de salida y el de entrada no se pisen)
 
     // items movibles: se ven en algun frame pero no en todos. Se ordenan por el frame en que EMPIEZA su racha mas compacta
     // (justo despues del hueco mas grande del bucle).
@@ -203,21 +261,37 @@ inline Plan planParts(const std::vector<Item>& items, const Timing& tm, const La
     // partes: grupos consecutivos (por inicio de su racha), repartidos de forma EQUILIBRADA en K = total / chunkObjects partes (un grupo / frame
     // nunca se parte: cada parte se pasa o se queda corta unos pocos objetos, lo que haga falta para no cortar un frame). 32000 objetos con
     // chunkObjects = 8000 -> 4 partes de ~8000. Con un resto menor de un cuarto de parte, el resto se reparte entre las demas (no sale una parte enana).
+    // El reparto es EXACTO (programacion dinamica: partes lo mas parejas posible), y si por culpa de un frame grande alguna parte se pasa mas de un
+    // 25 % del limite se prueba con una parte mas (mientras eso la acerque al limite).
     const size_t target = size_t(std::max(1, chunkObjects));
-    size_t totalObjs = 0; for (const Mv& m : mv) totalObjs += items[size_t(m.item)].objs;
+    size_t totalObjs = 0, allObjs = 0, biggest = 0;
+    for (const Mv& m : mv) { const size_t o = items[size_t(m.item)].objs; totalObjs += o; biggest = std::max(biggest, o); }
+    for (const auto& it : items) allObjs += it.objs;
     const double q = double(totalObjs) / double(target);
     size_t K0 = size_t(std::floor(q)); if (q - double(K0) >= 0.25) ++K0; if (K0 < 1) K0 = 1;
-    std::vector<std::vector<int>> parts; std::vector<size_t> sums;
-    {
-        size_t cum = 0;
-        for (const Mv& m : mv) {
-            const size_t o = items[size_t(m.item)].objs;
-            const bool close = !parts.empty() && parts.size() < K0 && double(cum) + 0.5 * double(o) > double(parts.size()) * double(totalObjs) / double(K0);
-            if (parts.empty() || close) { parts.emplace_back(); sums.push_back(0); }
-            parts.back().push_back(m.item); sums.back() += o; cum += o;
+    K0 = std::min(K0, mv.size());
+    std::vector<size_t> wts; for (const Mv& m : mv) wts.push_back(items[size_t(m.item)].objs);
+    std::vector<int> cut = balancedParts(wts, K0);
+    auto maxPart = [&](const std::vector<int>& c, size_t K) { std::vector<size_t> sm(K, 0); for (size_t g = 0; g < c.size(); ++g) sm[size_t(c[g])] += wts[g]; return *std::max_element(sm.begin(), sm.end()); };
+    size_t Kuse = K0;
+    if (!cut.empty()) {
+        for (int guardK = 0; guardK < 12 && Kuse < mv.size(); ++guardK) {
+            const size_t mx = maxPart(cut, Kuse);
+            if (double(mx) <= 1.25 * double(target) || mx <= biggest) break;              // dentro de lo razonable, o ya es un solo frame
+            std::vector<int> c2 = balancedParts(wts, Kuse + 1);
+            if (c2.empty() || maxPart(c2, Kuse + 1) >= mx) break;
+            cut = std::move(c2); ++Kuse;
         }
     }
-    if (parts.size() < 2) { pl.note = "todo el GIF cabe en una sola parte (baja \"objetos por parte\")"; return pl; }
+    if (cut.empty() && K0 >= 2) {                                                             // (no deberia pasar) reparto simple por orden
+        cut.assign(wts.size(), 0); size_t cum = 0;
+        for (size_t g = 0; g < wts.size(); ++g) { const size_t k = std::min(K0 - 1, size_t(double(cum) * double(K0) / double(totalObjs))); cut[g] = int(k); cum += wts[g]; }
+        Kuse = K0;
+    }
+    pl.wantedParts = int(Kuse); pl.movableObjs = long(totalObjs); pl.fixedObjs = long(allObjs - totalObjs);
+    if (cut.empty() || Kuse < 2) { pl.note = "todo el GIF cabe en una sola parte (baja \"objetos por parte\")"; return pl; }
+    std::vector<std::vector<int>> parts(Kuse);
+    for (size_t g = 0; g < cut.size(); ++g) parts[size_t(cut[g])].push_back(mv[g].item);
 
     // rachas de cada parte y eventos
     struct Built { std::vector<int> items; std::vector<Ev> ev; bool near0 = false; };
@@ -247,9 +321,9 @@ inline Plan planParts(const std::vector<Item>& items, const Timing& tm, const La
         // entrada anticipada y salida retrasada: si con ellas la parte pasa de ~85 % del bucle (GIF corto) se acortan (no menos de 0,08 y 0,05 s)
         // en vez de descartar la parte: asi salen SIEMPRE las partes que se piden.
         double L = lead, G = guard;
-        const double room = 0.85 * tm.total - runTime, want = double(runs.size()) * (lead + guard);
+        const double room = tm.total - awayMin - runTime, want = double(runs.size()) * (lead + guard);   // (con bucles de >= 1 s es el 85 % de siempre)
         if (want > room) { const double sc = std::max(0.0, room) / want; L = std::max(0.08, lead * sc); G = std::max(0.05, guard * sc); }
-        if (runTime + double(runs.size()) * (L + G) > tm.total - 0.15) { ++tooBusy; continue; }  // ni acortando cabe entrada + salida: se ve casi todo el bucle
+        if (runTime + double(runs.size()) * (L + G) > tm.total - awayMin + 1e-9) { ++tooBusy; continue; }  // ni acortando cabe entrada + salida: se ve casi todo el bucle
         Built b; b.items = grp;
         for (auto& r : runs) {
             double tin = detail::runStart(tm, r) - L, tout = detail::runEnd(tm, r) + G;
@@ -269,6 +343,12 @@ inline Plan planParts(const std::vector<Item>& items, const Timing& tm, const La
     for (int k = 0; k < K; ++k) {
         for (int it : built[size_t(k)].items) pl.partOf[size_t(it)] = k;
         pl.startsNear.push_back(built[size_t(k)].near0 ? 1 : 0);
+        {   // se ve algo de esta parte en el frame 0? -> se coloca cerca (salvo anti-kick); si no, se coloca lejos y un Spawn de arranque la trae en t = 0
+            bool v0 = false; for (int it : built[size_t(k)].items) if (!items[size_t(it)].vis.empty() && items[size_t(it)].vis[0]) v0 = true;
+            const bool near = built[size_t(k)].near0 && v0 && !lp.allFarAtStart;
+            pl.placedNear.push_back(near ? 1 : 0);
+            if (built[size_t(k)].near0 && !near) pl.startIn.push_back(k);
+        }
         { long o = 0; for (int it : built[size_t(k)].items) o += long(items[size_t(it)].objs); pl.partObjs.push_back(o); }
         for (Ev e : built[size_t(k)].ev) { e.part = k; pl.ev.push_back(e); }
     }
@@ -300,6 +380,7 @@ inline Plan planParts(const std::vector<Item>& items, const Timing& tm, const La
         for (int k = 0; k < K; ++k) { pl.farX.push_back(base + double(k) * stepU); pl.farY.push_back(0.0); }
     }
     pl.farDist = *std::max_element(pl.farX.begin(), pl.farX.end());
+    { long moved = 0; for (long o : pl.partObjs) moved += o; pl.fixedObjs = long(allObjs) - moved; pl.movableObjs = moved; }   // fijos = todo lo que NO se aleja
     pl.active = true;
     return pl;
 }
@@ -315,7 +396,7 @@ inline std::vector<Placed> placedOf(const std::vector<Item>& items, const Plan& 
     for (size_t i = 0; i < items.size(); ++i) {
         const int k = i < pl.partOf.size() ? pl.partOf[i] : -1;
         double dx = 0, dy = 0;
-        if (pl.active && k >= 0 && !pl.startsNear[size_t(k)]) { dx = pl.farX[size_t(k)]; dy = pl.farY[size_t(k)]; }
+        if (pl.active && k >= 0 && !pl.placedNear[size_t(k)]) { dx = pl.farX[size_t(k)]; dy = pl.farY[size_t(k)]; }
         v.push_back({&items[i].xs, &items[i].ys, dx, dy});
     }
     return v;
@@ -326,7 +407,7 @@ inline Result planAll(const std::vector<Item>& items, const Timing& tm, const La
     Result R; R.lp = lp0;
     LagParams& lp = R.lp;
     LagInfo& li = R.info;
-    if (kick.on) { lp.enable = true; lp.spread = true; }           // anti-kick: las partes lejanas no se apilan en un mismo sitio
+    if (kick.on) { lp.enable = true; lp.spread = true; lp.allFarAtStart = true; }           // anti-kick: las partes lejanas no se apilan en un mismo sitio
     li.requested = lp.enable; li.kickOn = kick.on;
     if (!lp.enable) { R.plan.partOf.assign(items.size(), -1); R.plan.note = "desactivado"; return R; }
 
@@ -368,6 +449,12 @@ inline Result planAll(const std::vector<Item>& items, const Timing& tm, const La
         else if (!li.kickOk) li.kickNote = "ni con partes de " + std::to_string(applied) + " objetos baja de " + std::to_string(kick.safeCell) + " por celda";
     }
     li.active = R.plan.active; li.note = R.plan.note; li.chunks = R.plan.parts; li.farDist = R.plan.farDist; li.partObjects = R.plan.partObjs; li.fixedParts = R.plan.fixedParts;
+    li.wantedParts = R.plan.wantedParts; li.movableObjects = R.plan.movableObjs; li.fixedObjects = R.plan.fixedObjs;
+    if (R.plan.active) {
+        li.startMoves = int(R.plan.startIn.size());
+        long nearObjs = R.plan.fixedObjs; for (size_t k = 0; k < R.plan.partObjs.size(); ++k) if (R.plan.placedNear[k]) nearObjs += R.plan.partObjs[k];
+        li.startNearObjects = nearObjs;
+    }
     R.lp.chunkObjects = applied;
     return R;
 }

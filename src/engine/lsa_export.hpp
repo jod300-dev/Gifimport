@@ -189,6 +189,7 @@ inline std::string buildLsaString(const LsaAnim& A, const GifPlan& plan, const G
     double sx = p.trigX; const double sy = board.nextY();
     detail::addSpawn(out, p, sx, board.rowY(), L, 0, 0);
     if (S.hasI) detail::addSpawn(out, p, sx, board.rowY() + 30.0, I, 0, 0);
+    detail::emitLagStart(out, p, board, lagCtx, sx);              // anti-lag: partes que empiezan cerca pero se colocaron lejos
     if (palMode) {                                                     // paleta de canales: un Color trigger por canal, al inicio del nivel (igual que 18/19)
         for (size_t i = 0; i < A.palette.size(); ++i) {
             double cx, cy; detail::colorTriggerPos(int(i), p.trigX, sy, cx, cy);

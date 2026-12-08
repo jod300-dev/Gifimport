@@ -19,7 +19,7 @@
 namespace wlay = gdx::layout;
 
 namespace {
-    constexpr char const* kModVersion = "v0.5.14-beta";
+    constexpr char const* kModVersion = "v0.5.15-beta";
     constexpr float kPopupW = wlay::kW, kPopupH = wlay::kH;
     constexpr float kPrevSize = wlay::kPrevSize;
     constexpr int kMethodCount = int(gdx::Method::Ascii);          // metodos 1-17 (el ASCII no sirve para animar)
@@ -1188,7 +1188,11 @@ void GifPopup::finishBuild(std::shared_ptr<BuildJob> job) {
             const auto mm = std::minmax_element(lagInfo.partObjects.begin(), lagInfo.partObjects.end());
             lagText += " (" + std::to_string(*mm.first) + (*mm.first == *mm.second ? "" : "-" + std::to_string(*mm.second)) + " objetos cada una)";
         }
+        lagText += " [limite " + std::to_string(p.lag.chunkObjects) + "]";
+        lagText += " | al colocar quedan " + std::to_string(lagInfo.startNearObjects) + " objetos cerca del origen y el resto en partes lejanas";
         if (lagInfo.fixedParts > 0) lagText += " + " + std::to_string(lagInfo.fixedParts) + " fijas (se ven casi todo el bucle)";
+        // objetos que NO se reparten (se ven todo el bucle: fondo, base de las capas...) o estan en partes fijas: cuentan en el total del GIF pero no en las partes
+        if (lagInfo.fixedObjects > 0) lagText += " | " + std::to_string(lagInfo.fixedObjects) + " objetos fijos (no se pueden alejar) + " + std::to_string(lagInfo.movableObjects) + " repartidos";
     }
     else if (lagInfo.requested) lagText = " | anti-lag NO aplicado: " + lagInfo.note;
     if (lagInfo.kickOn && !lagInfo.kickOk)

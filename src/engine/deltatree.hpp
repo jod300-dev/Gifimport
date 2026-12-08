@@ -387,6 +387,7 @@ inline std::string buildTreeString(const LayeredAnim& a, const GifPlan& plan, co
     double sx = p.trigX, sy = board.nextY();
     detail::addSpawn(out, p, sx, board.rowY(), L, 0, 0);          // arranque: lanza L
     if (hasI) detail::addSpawn(out, p, sx, board.rowY() + 30.0, I, 0, 0);   // y lanza I, justo ENCIMA (los dos de arranque van apilados)
+    detail::emitLagStart(out, p, board, lagCtx, sx);              // anti-lag: partes que empiezan cerca pero se colocaron lejos
     if (useCh) {
         for (size_t i = 0; i < a.palette.size(); ++i) {
             double cx, cy; detail::colorTriggerPos(int(i), p.trigX, sy, cx, cy);

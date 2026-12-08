@@ -8,7 +8,7 @@
 	},
 	"id": "patasma.gif_importer",
 	"name": "GIF Importer",
-	"version": "v0.5.14-beta",
+	"version": "v0.5.15-beta",
 	"developer": "Patasma",
 	"description": "Importa GIFs animados al editor usando Alpha triggers (o Toggle triggers, menos lag) + Spawn triggers en bucle infinito. Eliges objetos por frame y metodo de imagen (17 metodos + 18 por capas + 19 arbol de deltas + 20-29 capas LSA). Anti-lag por partes y anti-kick opcionales. BETA.",
 	"resources": {
@@ -101,9 +101,9 @@
 			"type": "int",
 			"default": 25000,
 			"min": 500,
-			"max": 200000,
+			"max": 60000,
 			"name": "Anti-lag: objetos por parte",
-			"description": "Con <cy>Anti-lag</c>: el GIF se reparte en partes de unos <cy>este numero de objetos</c> (32000 objetos con 8000 = 4 partes de ~8000). Los frames / capas nunca se parten, asi que cada parte se pasa o se queda corta unos pocos objetos. Solo las partes que se ven ahora estan cerca de la camara; la siguiente entra con un Move instantaneo. <cy>Grande</c> (25000) = pocas partes y grandes; <cy>pequeno</c> (~1 frame) = flujo continuo de Move pequenos. Si el GIF tiene menos objetos que este valor sale una sola parte y no se aplica (se avisa). El mensaje final dice cuantas partes salieron y de cuantos objetos."
+			"description": "Con <cy>Anti-lag</c>: el GIF se reparte en partes de unos <cy>este numero de objetos</c> (22000 objetos con 3000 = 8 partes de ~2750; 32000 con 8000 = 4 de ~8000). Los frames / capas nunca se parten, asi que cada parte se pasa o se queda corta unos pocos objetos. Solo las partes que se ven ahora estan cerca de la camara; la siguiente entra con un Move instantaneo. <cy>Grande</c> (25000) = pocas partes y grandes; <cy>pequeno</c> (~1 frame) = flujo continuo de Move pequenos. Con bucles cortos (menos de ~1,6 s) la anticipacion y la salida se acortan solas para que salgan las partes pedidas. Los objetos que se ven TODO el bucle (fondo, base de las capas) no se pueden alejar y no cuentan en las partes: el mensaje final los indica. Para un valor exacto usa las flechas o escribe el numero."
 		},
 		"lag-lead": {
 			"type": "float",

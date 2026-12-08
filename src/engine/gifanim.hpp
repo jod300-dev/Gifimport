@@ -369,7 +369,7 @@ inline bool emitItems(std::string& out, std::vector<LagItem>& items, const GifEx
             return false;
         }
         li.firstGroup = groupBase; li.extraGroups = 3 * R.plan.parts; li.moveTriggers = 2L * R.plan.parts;
-        li.extraTriggers = long(R.plan.ev.size()) + 2L * R.plan.parts;
+        li.extraTriggers = long(R.plan.ev.size()) + 2L * R.plan.parts + long(R.plan.startIn.size());   // + los Spawn de arranque
         ctx.on = true; ctx.plan = std::move(R.plan);
     }
     // pasada 2: los grupos de las partes (los que esperan lejos van desplazados; todos llevan el grupo de su parte)
@@ -377,7 +377,7 @@ inline bool emitItems(std::string& out, std::vector<LagItem>& items, const GifEx
         std::string s;
         const int k = ctx.on ? ctx.plan.partOf[i] : -1;
         if (k >= 0) {
-            const bool near0 = ctx.plan.startsNear[size_t(k)] != 0;
+            const bool near0 = ctx.plan.placedNear[size_t(k)] != 0;       // colocada cerca solo si se ve en el frame 0 (las demas esperan lejos; ver emitLagStart)
             s = items[i].make(near0 ? 0.0 : ctx.plan.farX[size_t(k)], near0 ? 0.0 : ctx.plan.farY[size_t(k)], ctx.C(k));
         } else {
             s = std::move(s0[i]);
@@ -398,6 +398,16 @@ inline void emitLagTriggers(std::string& out, const GifExportParams& p, TrigBoar
         board.atAlpha(x, y); addMove(out, p, x, y, ctx.C(k), -ctx.plan.farX[size_t(k)], -ctx.plan.farY[size_t(k)], ctx.MVin(k));
         board.atAlpha(x, y); addMove(out, p, x, y, ctx.C(k), +ctx.plan.farX[size_t(k)], +ctx.plan.farY[size_t(k)], ctx.MVout(k));
     }
+}
+
+// Arranque de las partes que empiezan cerca de la camara (en regimen) pero se COLOCAN lejos (no se ven en el frame 0, o anti-kick): un Spawn de
+// posicion por parte, apilado sobre los dos de arranque (x = trigX, 30 u de separacion), lanza el grupo de su Move de entrada. Asi el estado de
+// cada parte al empezar el bucle es el de siempre y los Move siguen yendo en parejas (sin deriva), pero lo que se coloca cerca del origen es solo
+// lo que se ve en el frame 0 en vez de todas las partes que entran en los primeros segundos.
+inline void emitLagStart(std::string& out, const GifExportParams& p, const TrigBoard& board, const LagCtx& ctx, double sx) {
+    if (!ctx.on) return;
+    int j = 0;
+    for (int k : ctx.plan.startIn) addSpawn(out, p, sx, board.rowY() + 60.0 + 30.0 * double(j++), ctx.MVin(k), 0, 0);
 }
 } // namespace detail
 
@@ -498,6 +508,7 @@ inline std::string buildGifString(const std::vector<Result>& results, const GifP
     double sx = p.trigX, sy = board.nextY();
     detail::addSpawn(out, p, sx, board.rowY(), L, 0, 0);          // arranque: lanza L
     detail::addSpawn(out, p, sx, board.rowY() + 30.0, I, 0, 0);   // y lanza I, justo ENCIMA (los dos de arranque van apilados)
+    detail::emitLagStart(out, p, board, lagCtx, sx);              // anti-lag: trae al instante 0 las partes que empiezan cerca pero se colocaron lejos
 
     detail::triggersFirst(out, objEnd);
     if (!out.empty() && out.back() == ';') out.pop_back();
