@@ -111,7 +111,7 @@
 			"min": 0.1,
 			"max": 3.0,
 			"name": "Anti-lag: anticipacion del Move (s)",
-			"description": "La parte siguiente se trae a la camara este tiempo ANTES de su primer frame (todavia desactivada, asi que no se ve). Dale margen si notas un tiron al entrar."
+			"description": "MAXIMO de tiempo que la parte siguiente se trae a la camara ANTES de su primer frame (todavia desactivada, asi que no se ve). Como en el Video Importer solo hay una parte cerca (dos, un instante): con partes cortas la anticipacion real baja sola a 1/4 de lo que dura la parte (minimo 0,08 s) y la parte sale en cuanto su ultimo frame se oculta. Sube el valor solo si notas un tiron al entrar en partes largas."
 		},
 		"lag-far": {
 			"type": "int",

@@ -1190,6 +1190,7 @@ void GifPopup::finishBuild(std::shared_ptr<BuildJob> job) {
         }
         lagText += " [limite " + std::to_string(p.lag.chunkObjects) + "]";
         lagText += " | al colocar quedan " + std::to_string(lagInfo.startNearObjects) + " objetos cerca del origen y el resto en partes lejanas";
+        lagText += " | como mucho " + std::to_string(lagInfo.maxNearParts) + " partes (" + std::to_string(lagInfo.maxNearObjects) + " objetos) cerca a la vez";
         if (lagInfo.fixedParts > 0) lagText += " + " + std::to_string(lagInfo.fixedParts) + " fijas (se ven casi todo el bucle)";
         // objetos que NO se reparten (se ven todo el bucle: fondo, base de las capas...) o estan en partes fijas: cuentan en el total del GIF pero no en las partes
         if (lagInfo.fixedObjects > 0) lagText += " | " + std::to_string(lagInfo.fixedObjects) + " objetos fijos (no se pueden alejar) + " + std::to_string(lagInfo.movableObjects) + " repartidos";

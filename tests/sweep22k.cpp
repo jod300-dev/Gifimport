@@ -19,6 +19,6 @@ int main(int argc, char** argv) {
         BuiltAnim A0; A0.objects = 0;
         long tot = 0, mn = 1L<<40, mx = 0; for (long o : li.partObjects) { tot += o; mn = std::min(mn, o); mx = std::max(mx, o); }
         std::vector<float> xs, ys; lag::parseXY(A.chain, xs, ys); long far = 0; for (float x : xs) if (x > 15000.f) ++far;
-        std::printf("m%-2d TOTAL=%zu LEJOS=%ld CERCA=%ld | partes=%2d (%ld..%ld, suma %ld) fijas=%d %s %s\n", mi + 1, xs.size(), far, long(xs.size()) - far, li.chunks, li.active ? mn : 0, li.active ? mx : 0, tot, li.fixedParts, li.active ? "" : li.note.c_str(), A.err.c_str());
+        std::printf("m%-2d TOTAL=%zu LEJOS=%ld CERCA=%ld | partes=%2d (%ld..%ld, suma %ld) fijas=%d | MAX-CERCA %d partes (%ld obj) %s %s\n", mi + 1, xs.size(), far, long(xs.size()) - far, li.chunks, li.active ? mn : 0, li.active ? mx : 0, tot, li.fixedParts, li.maxNearParts, li.maxNearObjects, li.active ? "" : li.note.c_str(), A.err.c_str());
     }
 }
