@@ -14,7 +14,9 @@
 	"resources": {
 		"spritesheets": {
 			"GifBtn": [
-				"res/gdGifBtn.png"
+				"res/gdGifBtn.png",
+				"res/gdPartsBtn.png",
+				"res/gdZoneBtn.png"
 			]
 		}
 	},

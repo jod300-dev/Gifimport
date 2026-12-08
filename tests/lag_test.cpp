@@ -60,7 +60,8 @@ int main(int argc, char** argv) {
         if (!li.active) { std::printf("%s: anti-lag no aplicado (%s) - cadena igual que sin anti-lag: %s\n", tag, li.note.c_str(), c0 == c1 ? "si" : "NO"); if (c0 != c1) { ok = false; } if (!ok) ++fails; continue; }
         ++applied;
         if (countSub(c1, "1,901,") != size_t(li.moveTriggers)) { std::cout << tag << ": FALLO Move en la cadena " << countSub(c1, "1,901,") << " != informados " << li.moveTriggers << "\n"; ok = false; }
-        if (li.firstGroup != 100 + g1 || li.extraGroups != 3 * li.chunks) { std::cout << tag << ": FALLO grupos de las partes (primero " << li.firstGroup << ", esperado " << 100 + g1 << ")\n"; ok = false; }
+        // extraGroups = 3 por parte (+1: el grupo "fijo" de los items sin grupo, que usa el boton Zona)
+        if (li.firstGroup != 100 + g1 || (li.extraGroups != 3 * li.chunks && li.extraGroups != 3 * li.chunks + 1)) { std::cout << tag << ": FALLO grupos de las partes (primero " << li.firstGroup << ", esperado " << 100 + g1 << ")\n"; ok = false; }
         if (triggerOverlaps(c1) != 0) { std::cout << tag << ": FALLO triggers solapados\n"; ok = false; }
         if (!triggersBeforeObjects(c1)) { std::cout << tag << ": FALLO triggers despues de los objetos\n"; ok = false; }
         { int mxg = 0; for (auto& kv : parse(c1)) if (kv.count(57)) { std::stringstream gs(kv.at(57)); std::string x; while (std::getline(gs, x, '.')) mxg = std::max(mxg, std::stoi(x)); } if (mxg > li.firstGroup + li.extraGroups - 1) { std::cout << tag << ": FALLO grupo fuera de rango\n"; ok = false; } }

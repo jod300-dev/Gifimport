@@ -15,6 +15,8 @@ project(GifImporter VERSION 0.1.0)
 add_library(${PROJECT_NAME} SHARED
     src/main.cpp
     src/ui/GifPopup.cpp
+    src/ui/PartsPopup.cpp
+    src/ui/ZonePopup.cpp
     src/stb_impl.cpp
 )
 

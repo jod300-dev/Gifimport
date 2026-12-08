@@ -341,8 +341,14 @@ inline bool emitItems(std::string& out, std::vector<LagItem>& items, const GifEx
                       LagCtx& ctx, std::string* errmsg) {
     ctx = LagCtx{}; ctx.base = groupBase;
     LagInfo li;
+    // Los items SIN grupo (capa de fondo / base que se ve todo el bucle) llevan un grupo propio, ultimo de los del anti-lag, que no usa ningun trigger:
+    // asi el boton "Zona" del editor reconoce TODOS los objetos del GIF (los que no llevan ningun grupo no se podrian distinguir de otros objetos del nivel).
+    bool anyFixed = false;
+    for (auto& it : items) if (it.group == 0) { anyFixed = true; break; }
     if (!p.lag.enable && !p.kick.on) {
-        for (auto& it : items) { std::string s = it.make(0.0, 0.0, 0); if (!s.empty()) { out += s; out += ';'; } }
+        const int fg = anyFixed ? groupBase : 0;
+        for (auto& it : items) { std::string s = it.make(0.0, 0.0, it.group == 0 ? fg : 0); if (!s.empty()) { out += s; out += ';'; } }
+        li.extraGroups = anyFixed ? 1 : 0;
         if (p.lagOut) *p.lagOut = li;
         return true;
     }
@@ -363,7 +369,7 @@ inline bool emitItems(std::string& out, std::vector<LagItem>& items, const GifEx
     lag::Result R = lag::planAll(pi, tm, p.lag, p.kick, imageW, groupBase);
     li = R.info;
     if (R.plan.active) {
-        if (groupBase + 3 * R.plan.parts - 1 > 9999) {
+        if (groupBase + 3 * R.plan.parts + (anyFixed ? 1 : 0) - 1 > 9999) {
             if (errmsg) *errmsg = "No quedan grupos libres suficientes para las partes anti-lag (max. 9999)";
             if (p.lagOut) *p.lagOut = li;
             return false;
@@ -372,6 +378,8 @@ inline bool emitItems(std::string& out, std::vector<LagItem>& items, const GifEx
         li.extraTriggers = long(R.plan.ev.size()) + 2L * R.plan.parts + long(R.plan.startIn.size());   // + los Spawn de arranque
         ctx.on = true; ctx.plan = std::move(R.plan);
     }
+    li.extraGroups += anyFixed ? 1 : 0;
+    const int fixedGroup = anyFixed ? groupBase + (ctx.on ? 3 * ctx.plan.parts : 0) : 0;
     // pasada 2: los grupos de las partes (los que esperan lejos van desplazados; todos llevan el grupo de su parte)
     for (size_t i = 0; i < items.size(); ++i) {
         std::string s;
@@ -379,6 +387,8 @@ inline bool emitItems(std::string& out, std::vector<LagItem>& items, const GifEx
         if (k >= 0) {
             const bool near0 = ctx.plan.placedNear[size_t(k)] != 0;       // colocada cerca solo si se ve en el frame 0 (las demas esperan lejos; ver emitLagStart)
             s = items[i].make(near0 ? 0.0 : ctx.plan.farX[size_t(k)], near0 ? 0.0 : ctx.plan.farY[size_t(k)], ctx.C(k));
+        } else if (items[i].group == 0 && fixedGroup > 0) {
+            s = items[i].make(0.0, 0.0, fixedGroup);                      // fijo y sin grupo: lleva el grupo "fijo" (ver arriba)
         } else {
             s = std::move(s0[i]);
         }

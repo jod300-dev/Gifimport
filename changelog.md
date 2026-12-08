@@ -1,3 +1,22 @@
+# v0.5.15-beta (boton "Zona")
+- **Nuevo boton "ZONA" en la barra Edit del editor**: selecciona una zona de la imagen (un cuarto, una mitad, lo que quieras) de **TODOS los frames del ultimo GIF colocado**, esten donde esten (partes del anti-lag a mucha distancia, cuadricula del anti-kick...) e **ignorando los triggers**.
+  - La zona se mide sobre la IMAGEN, no sobre donde esta colocada cada parte: a cada objeto se le resta el desplazamiento con que se coloco su parte (el mod lo guarda al colocar). Comprobado en `tests/zone_test.cpp`: con y sin anti-kick, la posicion recuperada coincide con la de una colocacion sin anti-lag (0 errores en los metodos 3, 18 y 21).
+  - Cuatro deslizadores (X desde / hasta, Y desde abajo / hasta arriba, en % de la imagen) con una vista previa de la zona; botones de **mitades** (Todo, Izq, Der, Arriba, Abajo) y de **cuartos** (Sup-Izq, Sup-Der, Inf-Izq, Inf-Der).
+  - **Mi seleccion**: toma como zona el rectangulo que ocupan, en la imagen, los objetos que ya tengas seleccionados (por ejemplo lo que marcaste a mano en los frames cercanos) y asi la repites en todos los frames.
+  - **Seleccionar** (reemplaza) y **Anadir** (suma a lo ya seleccionado, para juntar zonas distintas). Maximo 30000 objetos por seleccion.
+- Los items **sin grupo** (la capa de fondo / base de los metodos 18-29, que se ve todo el bucle) ahora llevan un grupo propio que no usa ningun trigger: sin el, esos objetos no se podian distinguir de otros objetos del nivel y la zona no los habria cogido. Cuesta 1 grupo mas. Hay que **volver a colocar** el GIF para que el boton lo use (guarda los datos al colocar).
+- El boton "PARTES" de la version anterior (seleccionar partes del anti-lag) sigue ahi.
+- NO compilado con el SDK de Geode ni probado en el editor: es codigo nuevo de interfaz (`src/ui/ZonePopup.*`, `res/gdZoneBtn.png`, `main.cpp`). Pruebas del motor (`lag_test` a 6 s y 0,9 s, `layered_test`, `lsa_test`, `chan_test`, `toggle_test`, `zone_test`) pasan.
+
+# v0.5.15-beta (boton "Partes")
+- **Nuevo boton en la barra Edit del editor (icono "PARTES")**: abre la ventana *Seleccionar partes*. Eliges una parte del anti-lag con las flechas (`Parte 3 / 8 - 2750 objetos`) y:
+  - **Seleccionar**: selecciona en el editor TODOS los objetos de esa parte (todos sus frames / capas, tambien los que esperan lejos), **ignorando los triggers**.
+  - **Anadir**: suma esa parte a lo que ya tengas seleccionado (asi juntas las partes que quieras, distintas y no consecutivas).
+  - **Todas las partes**: selecciona los objetos de todas las partes (sin los fijos: lo que se ve todo el bucle no pertenece a ninguna parte).
+  - Maximo 30000 objetos por seleccion (mas cuelga el editor): si te pasas, elige menos partes.
+- Usa los datos de la ULTIMA colocacion con anti-lag (primer grupo y numero de partes; los objetos de la parte k llevan el grupo primerGrupo + 3k): si colocas otro GIF, el boton pasa a usar ese. Sin anti-lag en la ultima colocacion avisa de que no hay partes.
+- NO compilado con el SDK de Geode ni probado en el editor: es codigo nuevo de interfaz (`src/ui/PartsPopup.*`, `res/gdPartsBtn.png`, `main.cpp`).
+
 # v0.5.15-beta (partes que se mueven solas, como en el Video Importer)
 - **Una sola parte cerca de la camara.** En el Video Importer la parte entra justo antes de su primer frame y sale en cuanto su ultimo frame esta oculto. En el GIF Importer la anticipacion (0,5 s) y la salida (0,15 s) eran fijas: con un GIF de 3 s repartido en 8 partes (0,4 s cada una) quedaban 3-4 partes juntas cerca de la camara. Ahora la anticipacion del ajuste es un MAXIMO: como mucho 1/4 de lo que dura la racha de la parte (minimo 0,08 s) y la salida 1/7 (minimo 0,05 s). Metodos planos (3, 10...): como mucho 2 partes cerca a la vez (un instante, al pasar de una a otra) en vez de 3-4.
 - Metodos de capas / arbol (18-29): cada capa se ve en muchos frames, asi que una parte sigue cerca mientras se vea CUALQUIERA de sus capas. Se prueban tres ordenes de las capas (por inicio, por fin, por la mitad) y se usa el que deja menos objetos cerca a la vez; sigue habiendo mas partes juntas que en los planos (en la prueba, 3-4).

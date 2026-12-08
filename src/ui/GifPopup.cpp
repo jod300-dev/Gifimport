@@ -1205,6 +1205,20 @@ void GifPopup::finishBuild(std::shared_ptr<BuildJob> job) {
                       lagInfo.kickOk ? " OK" : (" ¡RIESGO DE EXPULSION! " + lagInfo.kickNote).c_str());
         lagText += kk;
     }
+    {   // datos de las partes para el boton "Partes" del editor (seleccionar partes sin triggers): los objetos de la parte k llevan el grupo firstGroup + 3 k
+        auto* m = Mod::get();
+        std::string objs;
+        for (size_t i = 0; i < lagInfo.partObjects.size(); ++i) { if (i) objs += ','; objs += std::to_string(lagInfo.partObjects[i]); }
+        m->setSavedValue<int>("parts-first-group", lagInfo.active ? lagInfo.firstGroup : 0);
+        m->setSavedValue<int>("parts-count", lagInfo.active ? lagInfo.chunks : 0);
+        m->setSavedValue<std::string>("parts-objects", lagInfo.active ? objs : std::string());
+        // boton "Zona": grupos de TODOS los objetos del GIF (frames, capas y partes) y desplazamiento con que se colocó cada parte
+        auto join = [](std::vector<double> const& v) { std::string o; for (size_t i = 0; i < v.size(); ++i) { if (i) o += ','; o += std::to_string(v[i]); } return o; };
+        m->setSavedValue<int>("zone-group-lo", p.baseGroup);
+        m->setSavedValue<int>("zone-group-hi", p.baseGroup + groupCount - 1);
+        m->setSavedValue<std::string>("zone-off-x", lagInfo.active ? join(lagInfo.partOffX) : std::string());
+        m->setSavedValue<std::string>("zone-off-y", lagInfo.active ? join(lagInfo.partOffY) : std::string());
+    }
     this->saveDiagnostics(job, p, str, lagText.empty() ? std::string() : "anti-lag / anti-kick:" + lagText);
     this->startPlacement(str, count, std::string(msg) + (p.useToggle ? " | con Toggle triggers" : "") + lagText);
     this->onClose(nullptr);

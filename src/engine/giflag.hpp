@@ -71,6 +71,7 @@ struct LagInfo {
     int wantedParts = 0;              // partes que salian segun "objetos por parte" (las que de verdad se alejan son `chunks`; la diferencia son `fixedParts`)
     long movableObjects = 0;          // objetos que se reparten en partes (los que se pueden alejar)
     long startNearObjects = 0;        // objetos que quedan cerca del origen al COLOCAR (fijos + partes que se ven en el frame 0)
+    std::vector<double> partOffX, partOffY;   // desplazamiento con que se COLOCA cada parte (0 si se coloca cerca): posicion real = posicion en el frame + este valor
     int maxNearParts = 0;             // maximo de partes cerca de la camara a la vez (a lo largo de la vuelta)
     long maxNearObjects = 0;          // y objetos de esas partes en el peor instante
     int startMoves = 0;               // Spawn de arranque que traen su parte al instante 0 (partes cerca al empezar el bucle pero colocadas lejos)
@@ -488,6 +489,10 @@ inline Result planAll(const std::vector<Item>& items, const Timing& tm, const La
     li.active = R.plan.active; li.note = R.plan.note; li.chunks = R.plan.parts; li.farDist = R.plan.farDist; li.partObjects = R.plan.partObjs; li.fixedParts = R.plan.fixedParts;
     li.wantedParts = R.plan.wantedParts; li.movableObjects = R.plan.movableObjs; li.fixedObjects = R.plan.fixedObjs;
     if (R.plan.active) {
+        for (size_t k = 0; k < R.plan.partObjs.size(); ++k) {
+            const bool nr = R.plan.placedNear[k] != 0;
+            li.partOffX.push_back(nr ? 0.0 : R.plan.farX[k]); li.partOffY.push_back(nr ? 0.0 : R.plan.farY[k]);
+        }
         li.startMoves = int(R.plan.startIn.size()); li.maxNearParts = R.plan.maxNearParts; li.maxNearObjects = R.plan.maxNearObjs;
         long nearObjs = R.plan.fixedObjs; for (size_t k = 0; k < R.plan.partObjs.size(); ++k) if (R.plan.placedNear[k]) nearObjs += R.plan.partObjs[k];
         li.startNearObjects = nearObjs;

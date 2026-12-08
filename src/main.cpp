@@ -1,6 +1,8 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include "ui/GifPopup.hpp"
+#include "ui/PartsPopup.hpp"
+#include "ui/ZonePopup.hpp"
 
 using namespace geode::prelude;
 
@@ -8,6 +10,14 @@ using namespace geode::prelude;
 class $modify(GifImportEditorUI, EditorUI) {
     void onOpenGifImporter(CCObject*) {
         GifPopup::create(this)->show();
+    }
+
+    void onOpenPartsSelector(CCObject*) {
+        PartsPopup::create()->show();
+    }
+
+    void onOpenZoneSelector(CCObject*) {
+        ZonePopup::create()->show();
     }
 
     void createMoveMenu() {
@@ -20,6 +30,24 @@ class $modify(GifImportEditorUI, EditorUI) {
         );
         btn->setID("gif-import-button"_spr);
         m_editButtonBar->m_buttonArray->addObject(btn);
+
+        // segundo boton: seleccionar partes del anti-lag (sin triggers)
+        CCMenuItemSpriteExtra* partsBtn = this->getSpriteButton(
+            "gdPartsBtn.png"_spr,
+            menu_selector(GifImportEditorUI::onOpenPartsSelector),
+            nullptr, 0.9f
+        );
+        partsBtn->setID("gif-parts-button"_spr);
+        m_editButtonBar->m_buttonArray->addObject(partsBtn);
+
+        // tercer boton: seleccionar una zona (un cuarto, una mitad...) de TODOS los frames, esten donde esten y sin triggers
+        CCMenuItemSpriteExtra* zoneBtn = this->getSpriteButton(
+            "gdZoneBtn.png"_spr,
+            menu_selector(GifImportEditorUI::onOpenZoneSelector),
+            nullptr, 0.9f
+        );
+        zoneBtn->setID("gif-zone-button"_spr);
+        m_editButtonBar->m_buttonArray->addObject(zoneBtn);
 
         int rows = GameManager::sharedState()->getIntGameVariable("0049");
         int cols = GameManager::sharedState()->getIntGameVariable("0050");
