@@ -345,9 +345,9 @@ inline Plan planParts(const std::vector<Item>& items, const Timing& tm, const La
         pl.startsNear.push_back(built[size_t(k)].near0 ? 1 : 0);
         {   // se ve algo de esta parte en el frame 0? -> se coloca cerca (salvo anti-kick); si no, se coloca lejos y un Spawn de arranque la trae en t = 0
             bool v0 = false; for (int it : built[size_t(k)].items) if (!items[size_t(it)].vis.empty() && items[size_t(it)].vis[0]) v0 = true;
-            const bool near = built[size_t(k)].near0 && v0 && !lp.allFarAtStart;
-            pl.placedNear.push_back(near ? 1 : 0);
-            if (built[size_t(k)].near0 && !near) pl.startIn.push_back(k);
+            const bool placeNear = built[size_t(k)].near0 && v0 && !lp.allFarAtStart;
+            pl.placedNear.push_back(placeNear ? 1 : 0);
+            if (built[size_t(k)].near0 && !placeNear) pl.startIn.push_back(k);
         }
         { long o = 0; for (int it : built[size_t(k)].items) o += long(items[size_t(it)].objs); pl.partObjs.push_back(o); }
         for (Ev e : built[size_t(k)].ev) { e.part = k; pl.ev.push_back(e); }

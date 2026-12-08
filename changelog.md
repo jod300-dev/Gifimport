@@ -5,6 +5,7 @@
 - Medido (GIF de 22 frames, ~22000 objetos, limite 3000, metodos planos): cerca del origen al colocar 8200 -> 3200 objetos. Anti-kick (GIF de prueba de 30 frames): metodo 3 pasa de "no llega" con partes de 250 objetos a llegar con 3 partes de 1562; metodo 18 con 2 partes de 3125; metodo 19 con 15 partes de 250 -> sigue igual.
 - El mensaje final indica `al colocar quedan N objetos cerca del origen`.
 - Sin cambios: metodos 26 y 28 (todo se ve todo el bucle, nada que alejar) y las partes fijas del 19 siguen cerca (no se pueden alejar).
+- Corregido el error de compilacion en Windows (`giflag.hpp`: una variable llamada `near` choca con la macro `near` de windows.h; ahora se llama `placeNear`).
 - Pruebas: `lag_test` (bucle de 6 s y de 0,9 s, 3 modelos de fallo, anti-kick) y `chunk_test` pasan. No compilado con el SDK de Geode ni probado en GD real.
 
 # v0.5.15-beta
