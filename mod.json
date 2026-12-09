@@ -16,7 +16,8 @@
 			"GifBtn": [
 				"res/gdGifBtn.png",
 				"res/gdPartsBtn.png",
-				"res/gdZoneBtn.png"
+				"res/gdZoneBtn.png",
+				"res/gdScrambleBtn.png"
 			]
 		}
 	},

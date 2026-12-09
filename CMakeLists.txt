@@ -17,6 +17,7 @@ add_library(${PROJECT_NAME} SHARED
     src/ui/GifPopup.cpp
     src/ui/PartsPopup.cpp
     src/ui/ZonePopup.cpp
+    src/ui/ScramblePopup.cpp
     src/stb_impl.cpp
 )
 

@@ -9,39 +9,6 @@ namespace {
     constexpr float kW = 420.f, kH = 318.f;
     constexpr float kPrev = 100.f;                // lado de la vista previa de la zona
     constexpr size_t kMaxSelect = 30000;          // seleccionar decenas de miles de objetos cuelga el editor
-
-    std::vector<double> parseList(std::string const& s) {
-        std::vector<double> v;
-        size_t pos = 0;
-        while (pos < s.size()) {
-            size_t e = s.find(',', pos);
-            if (e == std::string::npos) e = s.size();
-            if (e > pos) v.push_back(std::atof(s.substr(pos, e - pos).c_str()));
-            pos = e + 1;
-        }
-        return v;
-    }
-
-    // grupos del objeto (escrito con "requires", igual que GifPopup::maxUsedGroup, para compilar aunque los bindings cambien m_groups)
-    std::vector<int> groupsOf(GameObject* obj) {
-        std::vector<int> out;
-        auto scan = [&](auto* o) {
-            if constexpr (requires { o->m_groups; o->m_groupCount; }) {
-                auto* arr = o->m_groups;
-                if (arr) {
-                    int cnt = std::min(int(o->m_groupCount), 10);
-                    for (int i = 0; i < cnt; ++i) {
-                        int v;
-                        if constexpr (requires { (*arr)[0]; }) v = int((*arr)[size_t(i)]);
-                        else v = int(arr[i]);
-                        out.push_back(v);
-                    }
-                }
-            }
-        };
-        scan(obj);
-        return out;
-    }
 }
 
 ZonePopup* ZonePopup::create() {
@@ -58,14 +25,7 @@ bool ZonePopup::init() {
     if (!Popup::init(kW, kH)) return false;
     this->setTitle("Seleccionar zona de todos los frames");
 
-    auto* mod = Mod::get();
-    m_lo = mod->getSavedValue<int>("zone-group-lo", 0);
-    m_hi = mod->getSavedValue<int>("zone-group-hi", -1);
-    m_first = mod->getSavedValue<int>("parts-first-group", 0);
-    m_count = mod->getSavedValue<int>("parts-count", 0);
-    m_offX = parseList(mod->getSavedValue<std::string>("zone-off-x", ""));
-    m_offY = parseList(mod->getSavedValue<std::string>("zone-off-y", ""));
-    if (m_count > int(std::min(m_offX.size(), m_offY.size()))) m_count = int(std::min(m_offX.size(), m_offY.size()));
+    m_man = gifman::Manifest::load();
 
     auto put = [&](CCNode* n, float x, float y) { m_mainLayer->addChildAtPosition(n, Anchor::TopLeft, ccp(x, -y)); };
     auto putBtn = [&](CCNode* n, float x, float y) { m_buttonMenu->addChildAtPosition(n, Anchor::TopLeft, ccp(x, -y)); };
@@ -143,26 +103,13 @@ bool ZonePopup::init() {
     return true;
 }
 
-// posicion en la IMAGEN de un objeto del ultimo GIF; false si no es del GIF
-bool ZonePopup::canon(GameObject* obj, double& x, double& y) const {
-    if (!obj || m_hi < m_lo) return false;
-    if (typeinfo_cast<EffectGameObject*>(obj)) return false;          // ignora los triggers
-    bool mine = false; int part = -1;
-    for (int g : groupsOf(obj)) {
-        if (g >= m_lo && g <= m_hi) mine = true;
-        if (m_count > 0 && g >= m_first && g < m_first + 3 * m_count && (g - m_first) % 3 == 0) part = (g - m_first) / 3;   // el grupo C(k) lo llevan todos los objetos de la parte k
-    }
-    if (!mine) return false;
-    const CCPoint pos = obj->getPosition();
-    x = pos.x; y = pos.y;
-    if (part >= 0 && size_t(part) < m_offX.size() && size_t(part) < m_offY.size()) { x -= m_offX[size_t(part)]; y -= m_offY[size_t(part)]; }
-    return true;
-}
+// posicion en la IMAGEN de un objeto del ultimo GIF (sin el desplazamiento del anti-lag ni el del desorden); false si no es del GIF o es un trigger
+bool ZonePopup::canon(GameObject* obj, double& x, double& y) const { return m_man.canon(obj, x, y); }
 
 bool ZonePopup::scan(std::vector<Hit>& hits, double& minX, double& maxX, double& minY, double& maxY) const {
     hits.clear();
     auto lel = LevelEditorLayer::get();
-    if (!lel || !lel->m_objects || m_hi < m_lo) return false;
+    if (!lel || !lel->m_objects || !m_man.hasGif()) return false;
     for (auto* obj : CCArrayExt<GameObject*>(lel->m_objects)) {
         double x, y;
         if (this->canon(obj, x, y)) hits.push_back({obj, x, y});

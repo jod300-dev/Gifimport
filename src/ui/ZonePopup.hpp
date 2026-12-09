@@ -1,5 +1,6 @@
 #pragma once
 #include <Geode/Geode.hpp>
+#include "GifManifest.hpp"
 #include <string>
 #include <vector>
 
@@ -32,9 +33,7 @@ protected:
     void refresh();
     void apply(bool add);
 
-    int m_lo = 0, m_hi = -1;                    // grupos que ocupa el ultimo GIF (frames + capas + partes)
-    int m_first = 0, m_count = 0;               // partes del anti-lag: la parte k lleva el grupo m_first + 3 k
-    std::vector<double> m_offX, m_offY;         // desplazamiento con que se coloco cada parte
+    gifman::Manifest m_man;                     // grupos del ultimo GIF, desplazamiento del anti-lag y del desorden (ver GifManifest.hpp)
     double m_x0 = 0, m_x1 = 1, m_y0 = 0, m_y1 = 1;
 
     Slider* m_sX0 = nullptr; Slider* m_sX1 = nullptr; Slider* m_sY0 = nullptr; Slider* m_sY1 = nullptr;

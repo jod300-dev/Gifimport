@@ -3,6 +3,7 @@
 #include "ui/GifPopup.hpp"
 #include "ui/PartsPopup.hpp"
 #include "ui/ZonePopup.hpp"
+#include "ui/ScramblePopup.hpp"
 
 using namespace geode::prelude;
 
@@ -18,6 +19,10 @@ class $modify(GifImportEditorUI, EditorUI) {
 
     void onOpenZoneSelector(CCObject*) {
         ZonePopup::create()->show();
+    }
+
+    void onOpenScramble(CCObject*) {
+        ScramblePopup::create()->show();
     }
 
     void createMoveMenu() {
@@ -48,6 +53,15 @@ class $modify(GifImportEditorUI, EditorUI) {
         );
         zoneBtn->setID("gif-zone-button"_spr);
         m_editButtonBar->m_buttonArray->addObject(zoneBtn);
+
+        // cuarto boton: desordenar el GIF en 10 partes + 10 Move touch que lo reordenan
+        CCMenuItemSpriteExtra* scrBtn = this->getSpriteButton(
+            "gdScrambleBtn.png"_spr,
+            menu_selector(GifImportEditorUI::onOpenScramble),
+            nullptr, 0.9f
+        );
+        scrBtn->setID("gif-scramble-button"_spr);
+        m_editButtonBar->m_buttonArray->addObject(scrBtn);
 
         int rows = GameManager::sharedState()->getIntGameVariable("0049");
         int cols = GameManager::sharedState()->getIntGameVariable("0050");

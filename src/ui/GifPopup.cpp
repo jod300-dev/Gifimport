@@ -1214,6 +1214,7 @@ void GifPopup::finishBuild(std::shared_ptr<BuildJob> job) {
         m->setSavedValue<std::string>("parts-objects", lagInfo.active ? objs : std::string());
         // boton "Zona": grupos de TODOS los objetos del GIF (frames, capas y partes) y desplazamiento con que se colocó cada parte
         auto join = [](std::vector<double> const& v) { std::string o; for (size_t i = 0; i < v.size(); ++i) { if (i) o += ','; o += std::to_string(v[i]); } return o; };
+        m->setSavedValue<int>("scramble-count", 0);                    // un GIF nuevo empieza ordenado
         m->setSavedValue<int>("zone-group-lo", p.baseGroup);
         m->setSavedValue<int>("zone-group-hi", p.baseGroup + groupCount - 1);
         m->setSavedValue<std::string>("zone-off-x", lagInfo.active ? join(lagInfo.partOffX) : std::string());
