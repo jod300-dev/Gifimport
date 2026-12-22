@@ -8,7 +8,7 @@
 	},
 	"id": "patasma.gif_importer",
 	"name": "GIF Importer",
-	"version": "v0.5.16-beta",
+	"version": "v0.5.18-beta",
 	"developer": "Patasma",
 	"description": "Importa GIFs animados al editor usando Alpha triggers (o Toggle triggers, menos lag) + Spawn triggers en bucle infinito. Eliges objetos por frame y metodo de imagen (17 metodos + 18 por capas + 19 arbol de deltas + 20-29 capas LSA). Anti-lag por partes y anti-kick opcionales. BETA.",
 	"resources": {
@@ -331,7 +331,7 @@
 			"type": "bool",
 			"default": false,
 			"name": "Anti-ruido: fondo anclado",
-			"description": "Lo que no se mueve se dibuja <cy>igual en todos los frames</c>, asi deja de <cg>hervir</c>. En los metodos <cy>1-8, 21, 23, 24 y 29</c> el fondo se traza una sola vez con el metodo elegido y cada frame solo pone parches donde hay movimiento. En los estilos <cy>9-17</c> se fijan los trazos de las zonas quietas. Los metodos 18, 19, 20, 22 y 25-28 ya separan el fondo y no cambian. Si se mueve la camara o todo el GIF no ayuda: en 1-8 y 21/23/24/29 se comprueba y, si saldria peor, se usa el metodo normal. Pensado para <cy>1000-2000</c> objetos por frame. En pantalla se ven mas objetos a la vez (ver el ajuste de abajo)."
+			"description": "Lo que no se mueve se dibuja <cy>igual en todos los frames</c>, asi deja de <cg>hervir</c>. En los metodos <cy>1-8, 21, 23, 24 y 29</c> el fondo se traza una sola vez con el metodo elegido y cada frame solo pone parches donde hay movimiento. En los estilos <cy>9-17</c> se fijan los trazos de las zonas quietas. Los metodos 18, 19, 20, 22 y 25-28 ya separan el fondo y no cambian. Si se mueve la camara o todo el GIF no ayuda: en 1-8 y 21/23/24/29 se comprueba y, si saldria peor, se usa el metodo normal. Con los metodos <cg>7 y 8</c> usa como minimo calidad <cy>Alta</c>, y si la camara se mueve arrastra las formas de un frame al siguiente. Pensado para <cy>1000-2000</c> objetos por frame. En pantalla se ven mas objetos a la vez (ver el ajuste de abajo)."
 		},
 		"anti-noise-bg": {
 			"type": "int",

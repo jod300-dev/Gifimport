@@ -535,6 +535,7 @@ inline std::vector<std::array<uint8_t, 3>> buildPalette(const std::map<uint32_t,
 // presupuesto se reinvierte. `layerImg` = lo que debe cubrir la capa (con huecos); `target` = el frame completo (opaco);
 // `baseCanvas` = composite de las capas de abajo (nullptr = lienzo plano de color medio).
 // Peso por pixel segun la fuerza del borde (gradiente del canal maximo): 1 en zonas planas, hasta 1+boost junto a un contorno marcado (con 1 px de margen)
+inline int triggerReserve(int frames, int layers);
 inline std::vector<uint8_t> edgeWeights(const Image& t, float boost) {
     const int W = t.w, H = t.h; std::vector<float> g(size_t(W) * H, 0.f);
     for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
@@ -788,7 +789,7 @@ inline LayeredAnim buildLayered(const GifData& g, const GifPlan& plan, const Opt
     if (isCancelled(prog)) { A.cancelled = true; return A; }
 
     // --- presupuesto total (igual que el metodo normal: perFrame x frames) y reparto
-    const int trigEst = 4 * N + 2 * K + 8;
+    const int trigEst = lay::triggerReserve(N, N + K);
     const double T = std::max(40.0, std::min(double(lo.perFrame) * N, double(lo.maxTotal) - trigEst));
     A.budgetTotal = int(T);
     double Sest = double(W) * H * wt(N);
@@ -972,6 +973,14 @@ inline std::vector<std::vector<int>> healSets(const std::vector<std::vector<int>
     return out;
 }
 
+namespace lay {
+// Cota de triggers del horario de capas. Con <= kFullStateMaxLayers capas cada paso fija el estado de TODAS (pasos x capas): con 40
+// frames son ~1700 triggers, no ~170. Quedarse corto hacia recortar objetos al final y dejaba HUECOS en los parches.
+inline int triggerReserve(int frames, int layers) {
+    const int full = layers <= kFullStateMaxLayers ? frames * layers : 0;
+    return std::max(full, 7 * frames) + 4 * frames + 24;
+}
+}
 inline LayeredSchedule scheduleLayered(const LayeredAnim& a) {
     LayeredSchedule s;
     const int N = a.frames, K = int(a.rests.size());

@@ -582,11 +582,11 @@ std::string GifPopup::layeredKey() const {
     return key;
 }
 
-gdx::GifPlan GifPopup::makePlan() const {
+gdx::GifPlan GifPopup::makePlan(int maxFrames) const {
     auto* mod = Mod::get();
     double speed = std::clamp(mod->getSettingValue<double>("speed"), 0.1, 10.0);
     double minDelay = std::clamp(mod->getSettingValue<double>("min-delay"), 0.01, 0.5);
-    return gdx::planFrames(*m_gif, m_maxFrames, speed, minDelay);
+    return gdx::planFrames(*m_gif, maxFrames > 0 ? maxFrames : m_maxFrames, speed, minDelay);
 }
 
 // Triggers que reserva el anti-lag / anti-kick (ajustes "anti-lag" y "anti-kick") en el presupuesto de objetos: 2 Spawn + 2 Move por parte.
@@ -620,11 +620,22 @@ void GifPopup::recompute(float) {
     m_job = job;
     this->setStatus("Calculando vista previa...");
 
+    // Capas y anti-ruido necesitan varios frames: la vista previa usa unos pocos repartidos (rapida); el calculo completo se hace al Colocar.
+    constexpr int kPreviewFrames = 6;
+    const int fullN = plan.count();
+    m_shownSecond = -1;
+    if ((useLayers() || inkStable()) && fullN > kPreviewFrames) {
+        plan = makePlan(kPreviewFrames);
+        job->quick = true;
+    }
+    job->fullFrames = fullN;
+
     if (useLayers()) {
         // Metodo 18 (y anti-ruido): se calculan las capas completas (el resultado se reutiliza al colocar) y la vista previa es el frame 0 montado.
         job->plan = plan;
         job->opt = makeOptions(m_perFrame);
         auto lo = makeLayeredOptions();
+        if (job->quick) lo.perFrame = std::max(1, std::min(lo.perFrame, lo.maxTotal / std::max(1, fullN)));   // mismos objetos por frame que al colocar
         int threads = int(std::clamp<unsigned>(unsigned(std::max(1, Mod::get()->getSettingValue<int>("threads"))), 1u,
                                                std::max(1u, std::thread::hardware_concurrency())));
         std::thread([job, lo, threads]() {
@@ -678,6 +689,16 @@ void GifPopup::tick(float) {
     }
     // --- vista previa
     if (!m_job) return;
+    if (!m_job->done.load(std::memory_order_acquire)) {          // progreso: distingue "lento" de "colgado"
+        const int secs = int(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - m_job->t0).count());
+        if (secs >= 1 && secs != m_shownSecond) {
+            m_shownSecond = secs;
+            char buf[96];
+            std::snprintf(buf, sizeof buf, "Vista previa... %d%% (%d s)", int(m_job->prog.fraction.load() * 100.f), secs);
+            this->setStatus(buf);
+        }
+        return;
+    }
     if (m_job->done.load(std::memory_order_acquire)) {
         auto job = m_job;
         m_job = nullptr;
@@ -688,10 +709,12 @@ void GifPopup::tick(float) {
 void GifPopup::applyPreview(std::shared_ptr<PreviewJob> job) {
     if (job) {
         m_result = std::move(job->result);
+        m_quickFrames = job->quick ? job->plan.count() : 0;
+        m_fullFrames = job->fullFrames;
         if (job->layered) {                                   // metodo 18
             m_layered = job->layered->ok() ? job->layered : nullptr;
             m_layeredPlan = job->plan;
-            m_layeredKey = layeredKey();
+            m_layeredKey = job->quick ? std::string() : layeredKey();     // una vista rapida no se reutiliza al colocar
         } else {
             m_layered = nullptr;
         }
@@ -707,6 +730,13 @@ void GifPopup::applyPreview(std::shared_ptr<PreviewJob> job) {
     if (useLayers()) {
         if (!m_layered) return;
         auto const& A = *m_layered;
+        if (m_quickFrames > 0) {
+            char qa[96], qb[96];
+            std::snprintf(qa, sizeof qa, "%d frames | vista rapida", m_fullFrames);
+            std::snprintf(qb, sizeof qb, "%d frames de muestra | ~%.1f dB", m_quickFrames, A.psnrAvg);
+            this->setStatus(qa, qb, "El calculo completo se hace al pulsar Colocar. " + m_result.note);
+            return;
+        }
         size_t objs = A.objectCount() + size_t(gdx::animTriggerCount(A));
         char a2[96], b2[96];
         std::snprintf(a2, sizeof a2, "%d frames | %zu objetos", A.frames, objs);

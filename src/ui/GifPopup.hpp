@@ -37,6 +37,9 @@ protected:
         gdx::GifPlan plan;                                   // metodo 18
         bool inkStable = false;                              // anti-ruido en los estilos 9-17
         int tol = 28, threads = 2;
+        bool quick = false;                                  // vista previa rapida: solo unos frames repartidos
+        int fullFrames = 0;
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
         std::shared_ptr<gdx::LayeredAnim> layered;           // metodo 18: capas completas (el result es el frame 0 montado)
         std::atomic<bool> done{false};
     };
@@ -111,7 +114,7 @@ protected:
     std::string layeredKey() const;
     gdx::Options makeOptions(int perFrame) const;
     gdx::GdExportOptions makeExportOptions() const;
-    gdx::GifPlan makePlan() const;
+    gdx::GifPlan makePlan(int maxFrames = 0) const;                 // 0 = el del slider
     int effectivePerFrame(int frames) const;
     int lagReserve(int frames) const;                        // triggers que reserva el anti-lag / anti-kick (ajustes) en el presupuesto
     int maxTotal() const;
@@ -132,6 +135,8 @@ protected:
     gdx::Result m_result;                 // frame 0 convertido (vista previa)
     bool m_hasResult = false;
 
+    int m_quickFrames = 0, m_fullFrames = 0;   // vista previa rapida actual (0 = completa)
+    int m_shownSecond = -1;                    // para refrescar el progreso de la vista previa una vez por segundo
     int m_method = 2;                     // 0..18 (17 = capas, 18 = arbol; BSP por defecto)
     int m_perFrame = 300;                 // objetos por frame
     int m_sizeU = 600;                    // lado largo, unidades GD

@@ -111,8 +111,9 @@ inline Result trace(int methodNo, const Image& layer, const Image& target, const
                     const Options& base, const LayeredOptions& lo, bool opaque, int quality, uint32_t seed) {
     Result r; r.rasterW = layer.w; r.rasterH = layer.h; r.aspect = layer.h > 0 ? float(layer.w) / layer.h : 1.f;
     if (budget < 1 || lay::opaqueCount(layer, base.alphaThreshold) == 0) return r;
-    if (methodNo <= 6) {
+    if (methodNo <= 6 || (methodNo <= 8 && !under)) {      // 7/8 sin nada debajo (fondo): el metodo normal EXACTO
         Options o = base;
+        o.quality = quality;
         o.budget = std::clamp(budget, 1, 80000); o.maxRaster = std::clamp(std::max(layer.w, layer.h), 32, 2048);
         o.grayscale = false; o.mainChannels = false; o.colorChannels = false; o.maxChannels = 0;
         r = convert(layer, Method(methodNo - 1), o, nullptr);
@@ -131,6 +132,108 @@ inline Result trace(int methodNo, const Image& layer, const Image& target, const
     return r;
 }
 
+// ---- Memoria de formas (7 y 8 cuando no sirve el fondo fijo: camara o todo en movimiento) ----
+// Cada frame parte de las formas del anterior, desplazadas lo que se movio la imagen; se descartan solo las que dejaron de encajar
+// y se pinta lo que falta. Las formas "viajan" con la imagen en vez de sortearse de nuevo en cada frame.
+
+inline void globalMotion(const Image& prev, const Image& cur, int& dx, int& dy) {
+    int sw, sh; fitSize(cur.w, cur.h, 96, sw, sh);
+    const Image a = resizeArea(prev, sw, sh), b = resizeArea(cur, sw, sh);
+    auto cost = [](const Image& p, const Image& c, int mx, int my, int step) {
+        const int ax = std::abs(mx), ay = std::abs(my);
+        if (ax * 2 >= c.w || ay * 2 >= c.h) return 1e300;
+        double s = 0; long n = 0;
+        for (int y = ay; y < c.h - ay; y += step) for (int x = ax; x < c.w - ax; x += step) {
+            const uint8_t* q = c.at(x, y); const uint8_t* r = p.at(x - mx, y - my);
+            for (int k = 0; k < 3; ++k) s += std::abs(int(q[k]) - r[k]);
+            ++n;
+        }
+        return n ? s / double(n) + 0.01 * double(ax + ay) : 1e300;
+    };
+    int bx = 0, by = 0; double best = cost(a, b, 0, 0, 1);
+    for (int y = -12; y <= 12; ++y) for (int x = -12; x <= 12; ++x) { const double c = cost(a, b, x, y, 1); if (c < best) { best = c; bx = x; by = y; } }
+    const int cx = int(std::lround(double(bx) * cur.w / sw)), cy = int(std::lround(double(by) * cur.h / sh));
+    dx = 0; dy = 0; best = cost(prev, cur, 0, 0, 3);
+    for (int y = cy - 3; y <= cy + 3; ++y) for (int x = cx - 3; x <= cx + 3; ++x) { const double c = cost(prev, cur, x, y, 3); if (c < best) { best = c; dx = x; dy = y; } }
+}
+
+// Devuelve false si hay que dibujar el frame desde cero (corte de escena: casi nada de lo anterior sirve).
+static constexpr int kFree = 12;                     // % del presupuesto que se libera en cada frame
+inline bool coherentFrame(const std::vector<Shape>& prev, const Image& prevImg, const Image& img, int budget, int quality,
+                          uint32_t seed, float sizeFloor, float orient, std::vector<Shape>& out) {
+    const int W = img.w, H = img.h;
+    const size_t np = size_t(W) * H;
+    int dx = 0, dy = 0;
+    globalMotion(prevImg, img, dx, dy);
+    double mr = 0, mg = 0, mb = 0;
+    for (size_t p = 0; p < np; ++p) { mr += img.rgba[p * 4]; mg += img.rgba[p * 4 + 1]; mb += img.rgba[p * 4 + 2]; }
+    Shape bg; bg.cx = W * 0.5f; bg.cy = H * 0.5f; bg.w = float(W); bg.h = float(H); bg.rot = 0; bg.z = 0;
+    bg.r = uint8_t(mr / np + 0.5); bg.g = uint8_t(mg / np + 0.5); bg.b = uint8_t(mb / np + 0.5);
+    std::vector<Shape> sh{bg};
+    for (Shape s : prev) {
+        if (s.w >= W - 0.5f && s.h >= H - 0.5f) continue;                  // el fondo plano anterior
+        s.cx += float(dx); s.cy += float(dy);
+        if (s.cx < -0.3f * s.w || s.cy < -0.3f * s.h || s.cx > W + 0.3f * s.w || s.cy > H + 0.3f * s.h) continue;
+        s.z = int16_t(std::min(32000, int(s.z) + 1));
+        sh.push_back(s);
+    }
+    refitVisible(sh, img, 255, true);                                     // recolorea y quita lo tapado
+    // error medio de lo que cada forma deja VISIBLE
+    std::vector<size_t> order(sh.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return sh[a].z < sh[b].z; });
+    std::vector<int32_t> top(np, -1);
+    for (size_t oi : order) {
+        const Shape& s = sh[oi];
+        const double rad = s.rot * 3.14159265358979323846 / 180.0, cs = std::cos(rad), sn = std::sin(rad), hx = s.w * 0.5, hy = s.h * 0.5;
+        const double ex = std::abs(hx * cs) + std::abs(hy * sn), ey = std::abs(hx * sn) + std::abs(hy * cs);
+        const int x0 = std::max(0, int(std::floor(s.cx - ex - 0.5))), x1 = std::min(W - 1, int(std::ceil(s.cx + ex + 0.5)));
+        const int y0 = std::max(0, int(std::floor(s.cy - ey - 0.5))), y1 = std::min(H - 1, int(std::ceil(s.cy + ey + 0.5)));
+        for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) {
+            const double px = x + 0.5 - s.cx, py = y + 0.5 - s.cy, lx = px * cs + py * sn, ly = -px * sn + py * cs;
+            if (std::abs(lx) <= hx + 1e-4 && std::abs(ly) <= hy + 1e-4) top[size_t(y) * W + x] = int32_t(oi);
+        }
+    }
+    std::vector<double> err(sh.size(), 0.0); std::vector<uint32_t> cnt(sh.size(), 0); double total = 0;
+    const Image shown = renderShapes(sh, W, H);
+    for (size_t p = 0; p < np; ++p) {
+        double e = 0; for (int k = 0; k < 3; ++k) { const double d = double(shown.rgba[p * 4 + k]) - img.rgba[p * 4 + k]; e += d * d / 3.0; }
+        total += e;
+        if (top[p] >= 0) { err[size_t(top[p])] += e; ++cnt[size_t(top[p])]; }
+    }
+    total /= double(np);
+    std::vector<char> drop(sh.size(), 0);
+    size_t fitting = 1;
+    for (size_t i = 1; i < sh.size(); ++i) { if (cnt[i] != 0 && err[i] / cnt[i] > 4.0 * total + 60.0) drop[i] = 1; else ++fitting; }
+    if (fitting < prev.size() / 2) return false;
+    // reciclar las que casi no se ven: quitarlas apenas cambia la imagen y deja presupuesto para lo que ENTRA por los bordes
+    std::vector<size_t> least;
+    for (size_t i = 1; i < sh.size(); ++i) if (!drop[i]) least.push_back(i);
+    std::stable_sort(least.begin(), least.end(), [&](size_t a, size_t b) { return cnt[a] < cnt[b]; });
+    const size_t keepMax = size_t(std::max(1, budget - std::max(1, budget * kFree / 100)));
+    size_t alive = least.size() + 1;
+    for (size_t i : least) { if (alive <= keepMax && cnt[i] >= 6) break; drop[i] = 1; --alive; }
+    std::vector<Shape> keep;
+    for (size_t i = 0; i < sh.size(); ++i) if (!drop[i]) keep.push_back(sh[i]);
+    sh = std::move(keep);
+    if (int(sh.size()) > budget) sh.resize(size_t(budget));
+    Geo geo(img, seed);
+    if (sizeFloor > 0.f) geo.setSizeFloor(sizeFloor);
+    geo.setOrient(orient);
+    for (int round = 0; round < 2 && int(sh.size()) < budget; ++round) {
+        int z = 1; for (auto const& s : sh) z = std::max<int>(z, s.z + 1);
+        if (z > 31000) break;
+        geo.setCanvasImage(renderShapes(sh, W, H), bg.r, bg.g, bg.b);
+        auto extra = geo.run(budget - int(sh.size()), z, quality, nullptr, 0.f, 0.f);
+        sh.insert(sh.end(), extra.begin(), extra.end());
+        refitVisible(sh, img, 255, true);
+    }
+    confineShapes(sh, W, H);
+    compactZ(sh, W, H);
+    out = std::move(sh);
+    return true;
+}
+
 } // namespace anti
 
 inline LayeredAnim buildAnchored(const GifData& g, const GifPlan& plan, const Options& base0, const LayeredOptions& lo,
@@ -141,7 +244,8 @@ inline LayeredAnim buildAnchored(const GifData& g, const GifPlan& plan, const Op
     const int m = lo.anchor;
     // 1-8: "Calidad de calculo (metodos 7 y 8)"; 21/23/24/29: "Duracion de calculo (18-29)"
     Options base = base0;
-    const int quality = m <= 8 ? std::clamp(base0.quality, 0, 3) : std::clamp(lo.effort, 0, 5);
+    // 7/8 como minimo en "Alta": a 1000 objetos gana varios dB y cuesta decimas de segundo por frame
+    const int quality = (m == 7 || m == 8) ? std::clamp(std::max(base0.quality, 2), 0, 5) : m <= 8 ? std::clamp(base0.quality, 0, 3) : std::clamp(lo.effort, 0, 5);
     base.quality = quality; base.edgeWeight = 0.f; base.sizeFloor = lo.sizeFloor; base.orient = lo.orient;
 
     int mr = std::clamp(base.maxRaster, 64, 1024), W, H;
@@ -163,9 +267,16 @@ inline LayeredAnim buildAnchored(const GifData& g, const GifPlan& plan, const Op
     // reutilizar el parche de un frame identico (pausas, idas y vueltas)
     std::vector<int> keepers;
     const double reuseArea = double(std::clamp(lo.reuse, 0.f, 0.2f)) * double(np);
+    int sw, sh; fitSize(W, H, 96, sw, sh);
+    std::vector<Image> low(static_cast<size_t>(N));
+    lay::parallelFor(N, threads, [&](int i) { low[size_t(i)] = resizeArea(S.fr[size_t(i)], sw, sh); });
+    const double scale = double(np) / (double(sw) * sh);
     for (int i = 0; i < N; ++i) {
         int best = -1;
         for (int j : keepers) {
+            size_t coarse = 0;
+            for (size_t p = 0; p < size_t(sw) * sh; ++p) if (lay::pixDiff(&low[size_t(i)].rgba[p * 4], &low[size_t(j)].rgba[p * 4], thr) > lo.tol) ++coarse;
+            if (double(coarse) * scale > 4.0 * reuseArea) continue;          // claramente distintos
             size_t diff = 0;
             for (size_t p = 0; p < np && double(diff) <= reuseArea; ++p)
                 if ((S.mask[size_t(i)][p] || S.mask[size_t(j)][p]) && lay::pixDiff(&S.fr[size_t(i)].rgba[p * 4], &S.fr[size_t(j)].rgba[p * 4], thr) > lo.tol) ++diff;
@@ -176,7 +287,7 @@ inline LayeredAnim buildAnchored(const GifData& g, const GifPlan& plan, const Op
     }
 
     // presupuesto: el total es el mismo de siempre (objetos por frame x frames)
-    const double T = std::max(40.0, std::min(double(lo.perFrame) * N, double(lo.maxTotal) - (4.0 * N + 8)));
+    const double T = std::max(40.0, std::min(double(lo.perFrame) * N, double(lo.maxTotal) - lay::triggerReserve(N, N) - std::max(0, lo.channels)));
     A.budgetTotal = int(T);
     std::vector<double> need(size_t(N), 0.0);
     double sumNeed = 0;
@@ -195,54 +306,84 @@ inline LayeredAnim buildAnchored(const GifData& g, const GifPlan& plan, const Op
     A.patches.resize(size_t(N));
     for (auto& r : A.patches) { r.rasterW = W; r.rasterH = H; r.aspect = float(W) / float(H); }
     const double dp = std::max(0.0, T - double(A.still.shapes.size())) / std::max(1.0, sumNeed);
-    std::atomic<int> done{0};
-    lay::parallelFor(N, threads, [&](int i) {
-        if (isCancelled(prog) || A.patchOf[size_t(i)] != i) return;
-        if (area[size_t(i)] > 0) {
-            const Image layer = lay::maskedImage(S.fr[size_t(i)], S.mask[size_t(i)]);
-            const int b = int(std::clamp(dp * need[size_t(i)], 6.0, std::max(6.0, std::min(1.5 * double(lo.perFrame), area[size_t(i)] / 1.5))));
-            // la misma semilla en todos los frames: a fuente parecida, trazado parecido
-            A.patches[size_t(i)] = anti::trace(m, layer, S.fr[size_t(i)], &C0, b, base, lo, S.opaqueAll, quality, base.seed + 1009u);
+    auto tracePatch = [&](int i) {
+        if (area[size_t(i)] <= 0) return;
+        const Image layer = lay::maskedImage(S.fr[size_t(i)], S.mask[size_t(i)]);
+        const int bud = int(std::clamp(dp * need[size_t(i)], 6.0, std::max(6.0, std::min(1.5 * double(lo.perFrame), area[size_t(i)] / 1.5))));
+        // la misma semilla en todos los frames: a fuente parecida, trazado parecido
+        A.patches[size_t(i)] = anti::trace(m, layer, S.fr[size_t(i)], &C0, bud, base, lo, S.opaqueAll, quality, base.seed + 1009u);
+    };
+    // metodos 1-8: el normal EXACTO (mismo convert() y mismo frame original que sin anti-ruido)
+    auto plainFrame = [&](int i) {
+        if (m > 8) return anti::trace(m, S.orig[size_t(i)], S.orig[size_t(i)], nullptr, lo.perFrame, base, lo, S.opaqueAll, quality, base.seed);
+        Options o = base0; o.budget = lo.perFrame; if (m == 7 || m == 8) o.quality = quality;
+        Result r = convert(g.frames[size_t(plan.idx[size_t(i)])], Method(m - 1), o, nullptr);
+        lay::normalizeRaster(r, W, H);
+        return r;
+    };
+
+    // RED DE SEGURIDAD: se trazan primero unos frames de muestra. Si el metodo normal se ve claramente mejor (camara en movimiento,
+    // todo cambia) no se ancla nada y no se pierde tiempo trazando parches que se iban a tirar.
+    std::vector<int> smp;
+    for (int i : {0, N / 3, (2 * N) / 3}) { const int j = A.patchOf[size_t(i)]; if (std::find(smp.begin(), smp.end(), j) == smp.end()) smp.push_back(j); }
+    std::vector<Result> plain(smp.size());
+    std::vector<double> pa(smp.size(), 0.0), pn(smp.size(), 0.0);
+    const Image bg0 = renderShapes(A.still.shapes, W, H);
+    lay::parallelFor(int(smp.size()), threads, [&](int k) {
+        if (isCancelled(prog)) return;
+        const int i = smp[size_t(k)];
+        tracePatch(i);
+        Image comp; comp.w = W; comp.h = H; comp.rgba.assign(np * 4, 0);
+        lay::paintOver(comp, bg0);
+        lay::paintOver(comp, renderShapes(A.patches[size_t(i)].shapes, W, H));
+        plain[size_t(k)] = plainFrame(i);
+        pa[size_t(k)] = computePsnr(S.orig[size_t(i)], comp, thr);
+        pn[size_t(k)] = computePsnr(S.orig[size_t(i)], renderShapes(plain[size_t(k)].shapes, W, H), thr);
+    });
+    if (isCancelled(prog)) { A.cancelled = true; return A; }
+    double sa = 0, sn = 0;
+    for (size_t k = 0; k < smp.size(); ++k) { sa += pa[k] / double(smp.size()); sn += pn[k] / double(smp.size()); }
+    const bool fallback = sa < sn - 0.3;
+    report(prog, 0.45f);
+
+    std::vector<int> todo;
+    const bool memory = fallback && (m == 7 || m == 8) && S.opaqueAll;
+    if (fallback) {
+        A.still.shapes.clear();
+        for (int i = 0; i < N; ++i) A.patchOf[size_t(i)] = i;
+        for (size_t k = 0; k < smp.size(); ++k) A.patches[size_t(smp[k])] = std::move(plain[k]);
+        for (int i = 0; i < N; ++i) if (std::find(smp.begin(), smp.end(), i) == smp.end()) todo.push_back(i);
+        A.note = "Anti-ruido sin efecto en este GIF (se mueve demasiado): se uso el metodo normal para no perder calidad.";
+    } else {
+        for (int i : keepers) if (std::find(smp.begin(), smp.end(), i) == smp.end()) todo.push_back(i);
+    }
+    if (memory) {                               // en orden: cada frame parte del anterior
+        int rejected = 0;
+        for (int i = 1; i < N; ++i) {
+            if (isCancelled(prog)) break;
+            std::vector<Shape> sh;
+            bool ok = rejected < 3 && anti::coherentFrame(A.patches[size_t(i) - 1].shapes, S.orig[size_t(i) - 1], S.orig[size_t(i)], lo.perFrame,
+                                                         quality, base.seed + uint32_t(i), base0.sizeFloor, base0.orient, sh);
+            // la calidad manda: si arrastrar las formas sale claramente peor que dibujar de cero, se dibuja de cero
+            if (ok && computePsnr(S.orig[size_t(i)], renderShapes(sh, W, H), thr) < sn - 1.5) { ok = false; ++rejected; }
+            else if (ok) rejected = 0;
+            if (ok) { Result& r = A.patches[size_t(i)]; r.rasterW = W; r.rasterH = H; r.aspect = float(W) / float(H); r.shapes = std::move(sh); }
+            else A.patches[size_t(i)] = plainFrame(i);
+            report(prog, 0.45f + 0.5f * float(i) / float(N));
         }
-        report(prog, 0.3f + 0.62f * float(done.fetch_add(1) + 1) / float(std::max<size_t>(1, keepers.size())));
+        todo.clear();
+        A.note = "Camara o mucho movimiento: las formas se arrastran de un frame al siguiente para que hierva menos.";
+    }
+    std::atomic<int> done{0};
+    lay::parallelFor(int(todo.size()), threads, [&](int k) {
+        if (isCancelled(prog)) return;
+        const int i = todo[size_t(k)];
+        if (fallback) A.patches[size_t(i)] = plainFrame(i); else tracePatch(i);
+        report(prog, 0.45f + 0.5f * float(done.fetch_add(1) + 1) / float(std::max<size_t>(1, todo.size())));
     });
     if (isCancelled(prog)) { A.cancelled = true; return A; }
     for (int i = 0; i < N; ++i)
         if (A.patchOf[size_t(i)] >= 0 && A.patches[size_t(A.patchOf[size_t(i)])].shapes.empty()) A.patchOf[size_t(i)] = -1;
-
-    // RED DE SEGURIDAD: si en unos frames de muestra el metodo normal se ve claramente mejor (camara en movimiento, todo cambia),
-    // no se ancla nada: cada frame va entero, igual que sin anti-ruido.
-    {
-        // metodos 1-8: el normal EXACTO (mismo convert() y mismo frame original que sin anti-ruido)
-        auto plainFrame = [&](int i) {
-            if (m > 8) return anti::trace(m, S.orig[size_t(i)], S.orig[size_t(i)], nullptr, lo.perFrame, base, lo, S.opaqueAll, quality, base.seed);
-            Options o = base0; o.budget = lo.perFrame;
-            Result r = convert(g.frames[size_t(plan.idx[size_t(i)])], Method(m - 1), o, nullptr);
-            lay::normalizeRaster(r, W, H);
-            return r;
-        };
-        const Image bg0 = renderShapes(A.still.shapes, W, H);
-        double pa = 0, pn = 0;
-        std::vector<int> smp = {0, N / 3, (2 * N) / 3};
-        for (int i : smp) {
-            Image comp; comp.w = W; comp.h = H; comp.rgba.assign(np * 4, 0);
-            lay::paintOver(comp, bg0);
-            const int j = A.patchOf[size_t(i)];
-            if (j >= 0) lay::paintOver(comp, renderShapes(A.patches[size_t(j)].shapes, W, H));
-            const Result plain = plainFrame(i);
-            pa += computePsnr(S.orig[size_t(i)], comp, thr) / double(smp.size());
-            pn += computePsnr(S.orig[size_t(i)], renderShapes(plain.shapes, W, H), thr) / double(smp.size());
-        }
-        if (pa < pn - 0.3) {
-            A.still.shapes.clear();
-            lay::parallelFor(N, threads, [&](int i) {
-                A.patchOf[size_t(i)] = i;
-                A.patches[size_t(i)] = plainFrame(i);
-            });
-            A.note = "Anti-ruido sin efecto en este GIF (se mueve demasiado): se uso el metodo normal para no perder calidad.";
-        }
-    }
-    if (isCancelled(prog)) { A.cancelled = true; return A; }
 
     // colores en canales: una paleta comun para el fondo y los parches (el canal 1 nunca)
     A.firstChannel = std::clamp(lo.firstChannel, 2, 998);
@@ -291,8 +432,10 @@ inline std::vector<Result> convertInkStable(const GifData& g, const GifPlan& pla
     if (N < 2) return convertFrames(g, plan, method, opt, prog, threads);
     LayeredOptions lo; lo.tol = tol;
     Options b = opt; b.grayscale = false;
-    anti::Source S = anti::prepare(g, plan, b, lo, g.w, g.h, threads);
-    const int W = S.W, H = S.H;
+    int mr = std::clamp(opt.maxRaster, 64, 400), W, H;                  // los estilos de tinta no pasan de 400 px
+    fitSize(g.w, g.h, mr, W, H);
+    while (int64_t(W) * H * N > 9000000LL && mr > 64) { mr = int(mr * 0.88); fitSize(g.w, g.h, mr, W, H); }
+    anti::Source S = anti::prepare(g, plan, b, lo, W, H, threads);
     // zona movil = union de las mascaras, con 2 px de margen
     std::vector<uint8_t> raw(size_t(W) * H, 0);
     for (auto const& m : S.mask) for (size_t p = 0; p < raw.size(); ++p) raw[p] |= m[p];
@@ -300,6 +443,8 @@ inline std::vector<Result> convertInkStable(const GifData& g, const GifPlan& pla
     size_t movingPx = 0; for (uint8_t v : moving) movingPx += v;
 
     GifData st = g;                                              // frames con lo quieto IDENTICO (tono global estable)
+    st.w = W; st.h = H;
+    for (auto& f : st.frames) f = Image{};                       // solo se rellenan los del plan (ahorra memoria)
     for (int i = 0; i < N; ++i) {
         Image im = S.fr[size_t(i)];
         for (size_t p = 0; p < moving.size(); ++p)

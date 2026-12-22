@@ -1,3 +1,15 @@
+# v0.5.18-beta (huecos + metodos 7/8)
+- **Arreglo: partes vacias con anti-ruido (metodo 3 y otros).** La reserva de triggers se calculaba muy baja; el total pasaba del tope y el recorte borraba el final de cada parche. Ahora se reserva bien y el anti-ruido nunca recorta (si no cabe, recalcula con menos presupuesto). La misma reserva corregida se aplica a los metodos 18/19.
+- **Metodos 7/8 con anti-ruido:** calidad minima "Alta"; el fondo se traza con el metodo normal exacto.
+- **Metodos 7/8 cuando el fondo fijo no sirve (camara, todo en movimiento):** memoria de formas: cada frame parte del anterior desplazado, descarta lo que no encaja o casi no se ve y pinta lo que falta. Si un frame sale claramente peor que dibujado de cero, se dibuja de cero.
+- Medido fuera de GD con GIFs sinteticos a 1000-2000 objetos: hervor del 7/8 con fondo quieto ~1 %; con camara en movimiento de 14-23 % a 2.6-3.4 %. NO compilado con el SDK de Geode ni probado en el editor.
+
+# v0.5.17-beta (vista previa rapida)
+- La vista previa de los metodos 18-29 y del anti-ruido usa **6 frames repartidos** en vez de todos; el calculo completo se hace al pulsar Colocar.
+- La vista previa muestra **porcentaje y segundos**: si el contador avanza, esta calculando y no colgada.
+- Anti-ruido: la comprobacion de "sirve en este GIF" se hace antes de trazar todos los frames; comparacion de frames repetidos mas barata; los estilos 9-17 ya no trabajan a la resolucion completa del GIF.
+- NO compilado con el SDK de Geode ni probado en el editor.
+
 # v0.5.16-beta (anti-ruido)
 - **Nuevo ajuste "Anti-ruido: fondo anclado"** (apagado por defecto; apagado, todo se calcula como antes). Quita el "hervor": zonas quietas que cambian de forma y color entre un frame y otro porque cada frame se trazaba desde cero.
   - Metodos 1-8, 21, 23, 24 y 29: el fondo se traza una vez con el metodo elegido y cada frame solo pone parches donde la FUENTE cambia (`src/engine/anchored.hpp`). Los rectangulos girados de los parches no se salen de la zona que cambia. Si en 3 frames de muestra saldria peor que el metodo normal (camara en movimiento), se usa el normal.
