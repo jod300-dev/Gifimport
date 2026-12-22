@@ -397,7 +397,7 @@ void GifPopup::onSizeSlider(CCObject* sender) {
 void GifPopup::onFramesSlider(CCObject* sender) {
     m_maxFrames = sliderToFrames(static_cast<SliderThumb*>(sender)->getValue());
     this->refreshLabels();                      // no cambia el frame 0: solo el reparto al colocar
-    if (layered()) { this->scheduleRecompute(); return; }       // el metodo 18 reparte las capas segun los frames
+    if (useLayers() || inkStable()) { this->scheduleRecompute(); return; }   // capas / anti-ruido: dependen de los frames
     if (m_hasResult && !m_build) this->applyPreview(nullptr);   // refresca el texto de estado
 }
 
@@ -411,7 +411,7 @@ void GifPopup::onGray(CCObject*) {
 void GifPopup::onChan(CCObject*) {
     m_chan = !m_chan;                           // en el callback el toggler aun no ha cambiado su estado
     this->refreshLabels();
-    if (layered()) this->scheduleRecompute();   // 18/19: las capas se recalculan con la paleta
+    if (useLayers()) this->scheduleRecompute();   // capas: se recalculan con la paleta
     else if (m_hasResult && !m_build) this->applyPreview(nullptr);
 }
 
@@ -524,6 +524,15 @@ void GifPopup::startPlacement(std::string const& chain, size_t objectCount, std:
 }
 
 // Metodo 18: 'Objetos por frame' x frames es el total que se reparte entre las capas.
+bool GifPopup::antiOn() const {
+    return Mod::get()->getSettingValue<bool>("anti-noise");
+}
+
+int GifPopup::threadCount() const {
+    unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+    return int(std::clamp<unsigned>(unsigned(std::max(1, Mod::get()->getSettingValue<int>("threads"))), 1u, hw));
+}
+
 gdx::LayeredOptions GifPopup::makeLayeredOptions() const {
     auto* mod = Mod::get();
     gdx::LayeredOptions lo;
@@ -541,6 +550,11 @@ gdx::LayeredOptions GifPopup::makeLayeredOptions() const {
     lo.classic = mod->getSettingValue<std::string>("layered-mode") != "Mejorado";
     { auto f = mod->getSettingValue<std::string>("layered-flat");                      // colores planos (estilizado cel)
       lo.posterize = f == "Desactivado" ? 0 : f == "Pocos (14)" ? 14 : f == "Medios (24)" ? 24 : f == "Muchos (40)" ? 40 : -1; }   // "Clasico 0.5.5"
+    if (anchored()) {                                               // anti-ruido: fondo anclado con el metodo elegido
+        lo.anchor = m_method + 1;
+        lo.anchorBg = float(std::clamp(int(mod->getSettingValue<int>("anti-noise-bg")), 1, 10));
+        lo.method = 0; lo.tree = false; lo.classic = false; lo.denoise = true;
+    }
     return lo;
 }
 
@@ -564,6 +578,7 @@ std::string GifPopup::layeredKey() const {
     key += "|M" + std::to_string(lsaKind());
     key += m_chan ? "|c" : "|h";
     key += std::to_string(paletteSize());
+    if (anchored()) key += "|A" + std::to_string(m_method + 1) + "x" + std::to_string(int(mod->getSettingValue<int>("anti-noise-bg")));
     return key;
 }
 
@@ -605,8 +620,8 @@ void GifPopup::recompute(float) {
     m_job = job;
     this->setStatus("Calculando vista previa...");
 
-    if (layered()) {
-        // Metodo 18: se calculan las capas completas (el resultado se reutiliza al colocar) y la vista previa es el frame 0 montado.
+    if (useLayers()) {
+        // Metodo 18 (y anti-ruido): se calculan las capas completas (el resultado se reutiliza al colocar) y la vista previa es el frame 0 montado.
         job->plan = plan;
         job->opt = makeOptions(m_perFrame);
         auto lo = makeLayeredOptions();
@@ -626,9 +641,18 @@ void GifPopup::recompute(float) {
         return;
     }
 
+    job->plan = plan;
+    job->inkStable = inkStable();
+    job->tol = std::clamp(int(Mod::get()->getSettingValue<int>("layered-tolerance")), 8, 80);
+    job->threads = threadCount();
     std::thread([job]() {
         try {
-            job->result = gdx::convert(job->gif->frames[size_t(job->frameIdx)], job->method, job->opt, &job->prog);
+            if (job->inkStable) {                       // necesita todos los frames para saber que esta quieto
+                auto all = gdx::convertInkStable(*job->gif, job->plan, job->method, job->opt, &job->prog, job->threads, job->tol);
+                if (!all.empty()) job->result = std::move(all.front());
+            } else {
+                job->result = gdx::convert(job->gif->frames[size_t(job->frameIdx)], job->method, job->opt, &job->prog);
+            }
         } catch (...) {
             job->result = gdx::Result{};
             job->result.note = "Error interno al calcular";
@@ -680,13 +704,15 @@ void GifPopup::applyPreview(std::shared_ptr<PreviewJob> job) {
     }
     if (!m_hasResult || !m_gif) return;
 
-    if (layered()) {
+    if (useLayers()) {
         if (!m_layered) return;
         auto const& A = *m_layered;
         size_t objs = A.objectCount() + size_t(gdx::animTriggerCount(A));
         char a2[96], b2[96];
         std::snprintf(a2, sizeof a2, "%d frames | %zu objetos", A.frames, objs);
-        if (A.lsa)
+        if (anchored())
+            std::snprintf(b2, sizeof b2, "anti-ruido | %.1f dB | %.1f s", A.psnrAvg, m_layeredPlan.total);
+        else if (A.lsa)
             std::snprintf(b2, sizeof b2, "%d capas | %.1f dB | %.1f s", int(A.lsa->layers.size()), A.psnrAvg, m_layeredPlan.total);
         else if (!A.palette.empty())
             std::snprintf(b2, sizeof b2, "%s | %.1f dB | canales %d-%d", A.tree ? "arbol" : "rests", A.psnrAvg, A.firstChannel, A.firstChannel + int(A.palette.size()) - 1);
@@ -816,7 +842,7 @@ void GifPopup::onPlace(CCObject*) {
     job->method = method();
     job->opt = makeOptions(effectivePerFrame(job->plan.count()));
 
-    if (layered()) {                                            // metodo 18
+    if (useLayers()) {                                          // metodo 18 / anti-ruido
         if (m_layered && m_layered->ok() && m_layeredKey == layeredKey()) {
             job->layered = m_layered;                           // ya calculado por la vista previa: se coloca directo
             job->plan = m_layeredPlan;
@@ -851,9 +877,12 @@ void GifPopup::onPlace(CCObject*) {
 
     job->useCh = m_chan;
     job->paletteK = paletteSize();
+    job->inkStable = inkStable();
+    job->tol = std::clamp(int(Mod::get()->getSettingValue<int>("layered-tolerance")), 8, 80);
     std::thread([job]() {
         try {
-            job->results = gdx::convertFrames(*job->gif, job->plan, job->method, job->opt, &job->prog, job->threads);
+            job->results = job->inkStable ? gdx::convertInkStable(*job->gif, job->plan, job->method, job->opt, &job->prog, job->threads, job->tol)
+                                          : gdx::convertFrames(*job->gif, job->plan, job->method, job->opt, &job->prog, job->threads);
             if (job->useCh && !job->results.empty()) job->palette = gdx::quantizeFrames(job->results, job->paletteK);   // paleta comun, canales desde el 2
         } catch (...) {
             job->results.clear();
@@ -946,7 +975,7 @@ std::string GifPopup::settingsText() const {
     for (const char* k : {"max-total-objects", "first-group", "threads", "lag-chunk-objects", "lag-far", "lag-far-step", "lag-far-max", "anti-kick-max-cell", "anti-kick-height", "max-raster", "alpha-threshold", "color-channel", "black-channel", "white-channel", "layered-tolerance", "layered-palette-size"})
         st << k << " = " << mod->getSettingValue<int>(k) << "\n";
     for (const char* k : {"speed", "min-delay", "lag-lead", "bleed", "layered-reuse"}) st << k << " = " << mod->getSettingValue<double>(k) << "\n";
-    for (const char* k : {"triggers-at-start", "flip-rotation", "select-after", "invert-ink", "layered-rotated", "layered-denoise", "use-toggles", "anti-lag", "lag-spread", "anti-kick", "save-report", "ui-dump", "ui-dump-auto", "ui-dump-scene"})
+    for (const char* k : {"triggers-at-start", "flip-rotation", "select-after", "invert-ink", "layered-rotated", "layered-denoise", "use-toggles", "anti-noise", "anti-lag", "lag-spread", "anti-kick", "save-report", "ui-dump", "ui-dump-auto", "ui-dump-scene"})
         st << k << " = " << (mod->getSettingValue<bool>(k) ? "true" : "false") << "\n";
     for (const char* k : {"place-mode", "quality", "compute-effort", "layered-mode", "layered-flat"}) st << k << " = " << mod->getSettingValue<std::string>(k) << "\n";
     st << "[ventana]\nindice de metodo = " << m_method << " (metodo " << (m_method + 1) << ")\nobjetos por frame = " << m_perFrame << "\nlado largo (u) = " << m_sizeU

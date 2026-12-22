@@ -64,6 +64,8 @@ struct LayeredOptions {
     int effort = 1;           // v0.5.6: duracion de calculo de 18-29: 0 Rapido (busqueda corta), 1 Normal (como antes), 2 Alto, 3 Maximo
     int denoiseMode = 1;      // 0 = mediana 3x3 (v0.5.6 y antes: borraba lineas finas), 1 = bilateral anti-dithering que respeta bordes (v0.5.7)
     bool denoise = true;      // mediana 3x3 antes de trazar (quita el dither del GIF; el PSNR se mide contra el original)
+    int anchor = 0;           // v0.5.16 anti-ruido: >0 = numero de metodo (1-8, 21, 23, 24, 29) con fondo anclado (anchored.hpp)
+    float anchorBg = 4.f;     // tope del fondo anclado = anchorBg x objetos por frame (objetos visibles a la vez)
 };
 
 struct LayeredAnim {

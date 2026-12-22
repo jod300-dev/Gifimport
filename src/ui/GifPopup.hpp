@@ -35,6 +35,8 @@ protected:
         int id = 0;
         gdx::Result result;
         gdx::GifPlan plan;                                   // metodo 18
+        bool inkStable = false;                              // anti-ruido en los estilos 9-17
+        int tol = 28, threads = 2;
         std::shared_ptr<gdx::LayeredAnim> layered;           // metodo 18: capas completas (el result es el frame 0 montado)
         std::atomic<bool> done{false};
     };
@@ -46,6 +48,8 @@ protected:
         gdx::Method method = gdx::Method::BSP;
         gdx::Options opt;
         int threads = 2;
+        bool inkStable = false;                              // anti-ruido en los estilos 9-17
+        int tol = 28;
         std::vector<gdx::Result> results;
         bool useCh = false;                                  // check "canales": sin HSV, canal 1 nunca, desde el 2
         int paletteK = 128;
@@ -98,6 +102,12 @@ protected:
     int lsaKind() const { return m_method > kTreeIndex ? m_method - kTreeIndex : 0; }   // 1..10 = metodos 20..29
     gdx::Method method() const { return layered() ? gdx::Method::BSP : gdx::Method(m_method); }
     gdx::LayeredOptions makeLayeredOptions() const;
+    // v0.5.16 anti-ruido (ajuste "anti-noise"): 1-8 y 21/23/24/29 pasan al flujo por capas con fondo anclado; 9-17 fijan los trazos quietos.
+    bool antiOn() const;
+    bool anchored() const { return antiOn() && gdx::anti::anchorable(m_method + 1); }
+    bool inkStable() const { return antiOn() && gdx::anti::stabilizable(m_method + 1); }
+    bool useLayers() const { return layered() || anchored(); }
+    int threadCount() const;
     std::string layeredKey() const;
     gdx::Options makeOptions(int perFrame) const;
     gdx::GdExportOptions makeExportOptions() const;

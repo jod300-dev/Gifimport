@@ -1,3 +1,12 @@
+# v0.5.16-beta (anti-ruido)
+- **Nuevo ajuste "Anti-ruido: fondo anclado"** (apagado por defecto; apagado, todo se calcula como antes). Quita el "hervor": zonas quietas que cambian de forma y color entre un frame y otro porque cada frame se trazaba desde cero.
+  - Metodos 1-8, 21, 23, 24 y 29: el fondo se traza una vez con el metodo elegido y cada frame solo pone parches donde la FUENTE cambia (`src/engine/anchored.hpp`). Los rectangulos girados de los parches no se salen de la zona que cambia. Si en 3 frames de muestra saldria peor que el metodo normal (camara en movimiento), se usa el normal.
+  - Metodos 9-17: las zonas que nunca se mueven llevan las mismas formas en todos los frames (mismos canales de siempre).
+  - 18, 19, 20, 22 y 25-28 no cambian.
+- Ajuste "Anti-ruido: tamano del fondo" (4 = hasta 4 x objetos por frame). El total del nivel no sube, pero en pantalla se ven mas objetos a la vez (unos 4500 con 1000 por frame y 9000 con 2000).
+- Con 21, 24 y 29 el anti-ruido usa el mismo trazador, asi que dan practicamente el mismo resultado.
+- Medido fuera de GD en un GIF de prueba sintetico (fondo quieto con dithering, 16 frames): el hervor pasa de hasta 68 % a 4 % o menos. NO compilado con el SDK de Geode ni probado en el editor.
+
 # v0.5.15-beta (boton "Desorden")
 - **Nuevo boton "DESORDEN" en la barra Edit del editor**: reparte AL AZAR todos los objetos del ultimo GIF colocado (todos los frames / capas, sin triggers) en **10 partes**. Cada parte lleva un grupo nuevo y se desplaza lejos de la imagen (por la izquierda o la derecha y hacia arriba, nunca encima de ella). Debajo del GIF se crean **10 Move triggers con "Touch trigger" activado** (uno por parte, pegados en fila, duracion 0) que devuelven cada parte a su sitio: cuando el cubo toca los diez, el GIF queda completo y exacto en el punto original.
 - Los Move son relativos, asi que se suman a los del anti-lag (que mueven los grupos C(k)) sin pisarlos. Comprobado en `tests/scramble_test.cpp` con el simulador (metodos 3, 18 y 21, con anti-lag y con anti-kick): sin tocar el GIF esta desordenado en el 100 % de los objetos, y tras ejecutar los 10 Move cada objeto queda exactamente donde quedaria sin desordenar (0 diferencias en todos los instantes del bucle).
