@@ -64,8 +64,6 @@ struct LayeredOptions {
     int effort = 1;           // v0.5.6: duracion de calculo de 18-29: 0 Rapido (busqueda corta), 1 Normal (como antes), 2 Alto, 3 Maximo
     int denoiseMode = 1;      // 0 = mediana 3x3 (v0.5.6 y antes: borraba lineas finas), 1 = bilateral anti-dithering que respeta bordes (v0.5.7)
     bool denoise = true;      // mediana 3x3 antes de trazar (quita el dither del GIF; el PSNR se mide contra el original)
-    int anchor = 0;           // v0.5.16 anti-ruido: >0 = numero de metodo (1-8, 21, 23, 24, 29) con fondo anclado (anchored.hpp)
-    float anchorBg = 4.f;     // tope del fondo anclado = anchorBg x objetos por frame (objetos visibles a la vez)
 };
 
 struct LayeredAnim {
@@ -535,7 +533,6 @@ inline std::vector<std::array<uint8_t, 3>> buildPalette(const std::map<uint32_t,
 // presupuesto se reinvierte. `layerImg` = lo que debe cubrir la capa (con huecos); `target` = el frame completo (opaco);
 // `baseCanvas` = composite de las capas de abajo (nullptr = lienzo plano de color medio).
 // Peso por pixel segun la fuerza del borde (gradiente del canal maximo): 1 en zonas planas, hasta 1+boost junto a un contorno marcado (con 1 px de margen)
-inline int triggerReserve(int frames, int layers);
 inline std::vector<uint8_t> edgeWeights(const Image& t, float boost) {
     const int W = t.w, H = t.h; std::vector<float> g(size_t(W) * H, 0.f);
     for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
@@ -789,7 +786,7 @@ inline LayeredAnim buildLayered(const GifData& g, const GifPlan& plan, const Opt
     if (isCancelled(prog)) { A.cancelled = true; return A; }
 
     // --- presupuesto total (igual que el metodo normal: perFrame x frames) y reparto
-    const int trigEst = lay::triggerReserve(N, N + K);
+    const int trigEst = 4 * N + 2 * K + 8;
     const double T = std::max(40.0, std::min(double(lo.perFrame) * N, double(lo.maxTotal) - trigEst));
     A.budgetTotal = int(T);
     double Sest = double(W) * H * wt(N);
@@ -973,14 +970,6 @@ inline std::vector<std::vector<int>> healSets(const std::vector<std::vector<int>
     return out;
 }
 
-namespace lay {
-// Cota de triggers del horario de capas. Con <= kFullStateMaxLayers capas cada paso fija el estado de TODAS (pasos x capas): con 40
-// frames son ~1700 triggers, no ~170. Quedarse corto hacia recortar objetos al final y dejaba HUECOS en los parches.
-inline int triggerReserve(int frames, int layers) {
-    const int full = layers <= kFullStateMaxLayers ? frames * layers : 0;
-    return std::max(full, 7 * frames) + 4 * frames + 24;
-}
-}
 inline LayeredSchedule scheduleLayered(const LayeredAnim& a) {
     LayeredSchedule s;
     const int N = a.frames, K = int(a.rests.size());

@@ -1,23 +1,20 @@
-# v0.5.18-beta (huecos + metodos 7/8)
-- **Arreglo: partes vacias con anti-ruido (metodo 3 y otros).** La reserva de triggers se calculaba muy baja; el total pasaba del tope y el recorte borraba el final de cada parche. Ahora se reserva bien y el anti-ruido nunca recorta (si no cabe, recalcula con menos presupuesto). La misma reserva corregida se aplica a los metodos 18/19.
-- **Metodos 7/8 con anti-ruido:** calidad minima "Alta"; el fondo se traza con el metodo normal exacto.
-- **Metodos 7/8 cuando el fondo fijo no sirve (camara, todo en movimiento):** memoria de formas: cada frame parte del anterior desplazado, descarta lo que no encaja o casi no se ve y pinta lo que falta. Si un frame sale claramente peor que dibujado de cero, se dibuja de cero.
-- Medido fuera de GD con GIFs sinteticos a 1000-2000 objetos: hervor del 7/8 con fondo quieto ~1 %; con camara en movimiento de 14-23 % a 2.6-3.4 %. NO compilado con el SDK de Geode ni probado en el editor.
+# v0.5.19-beta (detalle en lo que se mueve)
+- Metodos 7/8 sin hervor: las formas de la zona en movimiento se **afinan** (se corren, estiran y giran) para encajar en bordes y detalles, sin salirse de esa zona. Se prueba en el frame con mas movimiento y solo se aplica si ahi mejora (dibujos / anime con sujeto grande); en el resto no se gasta tiempo.
+- El fondo fijo lleva una pasada de afinado tambien en "Rapido".
+- Camara en movimiento: sin cambios apreciables.
+- Medido fuera de GD con GIFs sinteticos y un GIF de las pruebas del repo. NO compilado con el SDK de Geode ni probado en el editor.
 
-# v0.5.17-beta (vista previa rapida)
-- La vista previa de los metodos 18-29 y del anti-ruido usa **6 frames repartidos** en vez de todos; el calculo completo se hace al pulsar Colocar.
-- La vista previa muestra **porcentaje y segundos**: si el contador avanza, esta calculando y no colgada.
-- Anti-ruido: la comprobacion de "sirve en este GIF" se hace antes de trazar todos los frames; comparacion de frames repetidos mas barata; los estilos 9-17 ya no trabajan a la resolucion completa del GIF.
-- NO compilado con el SDK de Geode ni probado en el editor.
+# v0.5.18-beta (mas calidad en 7/8 sin hervor)
+- El fondo fijo (y el primer frame con camara en movimiento) se pinta con busqueda mas profunda y despues se **recicla** el 15 % de formas que menos aportan.
+- "Calidad de calculo" = **Rapido**: busqueda 4, 1 pasada de reciclado. **Normal o mas**: busqueda 5, 3 pasadas y un afinado de cada forma (mas lento).
+- "Calidad de calculo" tambien sube el nivel de lo que se repinta en cada frame.
+- Medido fuera de GD con GIFs sinteticos. NO compilado con el SDK de Geode ni probado en el editor.
 
-# v0.5.16-beta (anti-ruido)
-- **Nuevo ajuste "Anti-ruido: fondo anclado"** (apagado por defecto; apagado, todo se calcula como antes). Quita el "hervor": zonas quietas que cambian de forma y color entre un frame y otro porque cada frame se trazaba desde cero.
-  - Metodos 1-8, 21, 23, 24 y 29: el fondo se traza una vez con el metodo elegido y cada frame solo pone parches donde la FUENTE cambia (`src/engine/anchored.hpp`). Los rectangulos girados de los parches no se salen de la zona que cambia. Si en 3 frames de muestra saldria peor que el metodo normal (camara en movimiento), se usa el normal.
-  - Metodos 9-17: las zonas que nunca se mueven llevan las mismas formas en todos los frames (mismos canales de siempre).
-  - 18, 19, 20, 22 y 25-28 no cambian.
-- Ajuste "Anti-ruido: tamano del fondo" (4 = hasta 4 x objetos por frame). El total del nivel no sube, pero en pantalla se ven mas objetos a la vez (unos 4500 con 1000 por frame y 9000 con 2000).
-- Con 21, 24 y 29 el anti-ruido usa el mismo trazador, asi que dan practicamente el mismo resultado.
-- Medido fuera de GD en un GIF de prueba sintetico (fondo quieto con dithering, 16 frames): el hervor pasa de hasta 68 % a 4 % o menos. NO compilado con el SDK de Geode ni probado en el editor.
+# v0.5.16-beta (7/8 sin hervor)
+- Ajuste **"Metodos 7 y 8: sin hervor"** (encendido por defecto; apagado, igual que la 0.5.15). Parte de la 0.5.15.
+- Fondo quieto: se pinta una vez sobre la mediana temporal y cada frame solo repinta lo que cambia (`src/engine/stable78.hpp`). Camara en movimiento: cada frame parte del anterior.
+- Mismos objetos en pantalla, mismos triggers y mismo exportador que antes. Los demas metodos no cambian.
+- Medido fuera de GD con GIFs sinteticos. NO compilado con el SDK de Geode ni probado en el editor.
 
 # v0.5.15-beta (boton "Desorden")
 - **Nuevo boton "DESORDEN" en la barra Edit del editor**: reparte AL AZAR todos los objetos del ultimo GIF colocado (todos los frames / capas, sin triggers) en **10 partes**. Cada parte lleva un grupo nuevo y se desplaza lejos de la imagen (por la izquierda o la derecha y hacia arriba, nunca encima de ella). Debajo del GIF se crean **10 Move triggers con "Touch trigger" activado** (uno por parte, pegados en fila, duracion 0) que devuelven cada parte a su sitio: cuando el cubo toca los diez, el GIF queda completo y exacto en el punto original.

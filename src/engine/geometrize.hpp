@@ -72,6 +72,9 @@ public:
     }
 
     // Añade `count` formas; z de la primera = z0. Devuelve las formas creadas.
+    // tamano de las primeras formas como fraccion del lado (0.6 = de cero; menos = rellenar huecos sin tapar detalle)
+    void setStartSize(float k) { startK = k; }
+    float startK = 0.6f;
     std::vector<Shape> run(int count, int z0, int quality, Progress* prog, float progBase, float progSpan) {
         std::vector<Shape> out;
         out.reserve(size_t(count));
@@ -89,7 +92,7 @@ public:
             float frac = float(i) / std::max(1, count);
             float fin = 0.012f;                                              // factor final de tamano (como siempre)
             if (sizeK > 0.f) { const float area = float(W) * float(H); const float endS = std::max(2.0f, sizeK * std::sqrt(area / float(std::max(1, count)))); fin = std::clamp(endS / (L * 0.6f), 0.012f, 0.6f); }
-            float maxS = std::max(2.0f, L * 0.6f * std::pow(fin, frac));
+            float maxS = std::max(2.0f, L * startK * std::pow(fin, frac));
             float minS = std::max(0.75f, maxS * 0.1f);
 
             Cand best{}; Ev bestEv; bestEv.gain = -1e300;

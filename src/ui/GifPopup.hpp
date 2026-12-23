@@ -35,11 +35,8 @@ protected:
         int id = 0;
         gdx::Result result;
         gdx::GifPlan plan;                                   // metodo 18
-        bool inkStable = false;                              // anti-ruido en los estilos 9-17
-        int tol = 28, threads = 2;
-        bool quick = false;                                  // vista previa rapida: solo unos frames repartidos
-        int fullFrames = 0;
-        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        bool stable = false;                                 // 7/8 sin hervor
+        int threads = 2;
         std::shared_ptr<gdx::LayeredAnim> layered;           // metodo 18: capas completas (el result es el frame 0 montado)
         std::atomic<bool> done{false};
     };
@@ -51,8 +48,7 @@ protected:
         gdx::Method method = gdx::Method::BSP;
         gdx::Options opt;
         int threads = 2;
-        bool inkStable = false;                              // anti-ruido en los estilos 9-17
-        int tol = 28;
+        bool stable = false;                                 // 7/8 sin hervor
         std::vector<gdx::Result> results;
         bool useCh = false;                                  // check "canales": sin HSV, canal 1 nunca, desde el 2
         int paletteK = 128;
@@ -105,16 +101,12 @@ protected:
     int lsaKind() const { return m_method > kTreeIndex ? m_method - kTreeIndex : 0; }   // 1..10 = metodos 20..29
     gdx::Method method() const { return layered() ? gdx::Method::BSP : gdx::Method(m_method); }
     gdx::LayeredOptions makeLayeredOptions() const;
-    // v0.5.16 anti-ruido (ajuste "anti-noise"): 1-8 y 21/23/24/29 pasan al flujo por capas con fondo anclado; 9-17 fijan los trazos quietos.
-    bool antiOn() const;
-    bool anchored() const { return antiOn() && gdx::anti::anchorable(m_method + 1); }
-    bool inkStable() const { return antiOn() && gdx::anti::stabilizable(m_method + 1); }
-    bool useLayers() const { return layered() || anchored(); }
+    bool stableOn() const;      // metodos 7/8 sin hervor (ajuste "stable-78", engine/stable78.hpp)
     int threadCount() const;
     std::string layeredKey() const;
     gdx::Options makeOptions(int perFrame) const;
     gdx::GdExportOptions makeExportOptions() const;
-    gdx::GifPlan makePlan(int maxFrames = 0) const;                 // 0 = el del slider
+    gdx::GifPlan makePlan() const;
     int effectivePerFrame(int frames) const;
     int lagReserve(int frames) const;                        // triggers que reserva el anti-lag / anti-kick (ajustes) en el presupuesto
     int maxTotal() const;
@@ -135,8 +127,6 @@ protected:
     gdx::Result m_result;                 // frame 0 convertido (vista previa)
     bool m_hasResult = false;
 
-    int m_quickFrames = 0, m_fullFrames = 0;   // vista previa rapida actual (0 = completa)
-    int m_shownSecond = -1;                    // para refrescar el progreso de la vista previa una vez por segundo
     int m_method = 2;                     // 0..18 (17 = capas, 18 = arbol; BSP por defecto)
     int m_perFrame = 300;                 // objetos por frame
     int m_sizeU = 600;                    // lado largo, unidades GD
