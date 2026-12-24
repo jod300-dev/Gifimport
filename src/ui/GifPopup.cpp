@@ -398,7 +398,7 @@ void GifPopup::onSizeSlider(CCObject* sender) {
 void GifPopup::onFramesSlider(CCObject* sender) {
     m_maxFrames = sliderToFrames(static_cast<SliderThumb*>(sender)->getValue());
     this->refreshLabels();                      // no cambia el frame 0: solo el reparto al colocar
-    if (layered() || stableOn()) { this->scheduleRecompute(); return; }   // capas y 7/8 estable: dependen de los frames
+    if (layered()) { this->scheduleRecompute(); return; }       // el metodo 18 reparte las capas segun los frames
     if (m_hasResult && !m_build) this->applyPreview(nullptr);   // refresca el texto de estado
 }
 

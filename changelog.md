@@ -1,3 +1,9 @@
+# v0.5.20-beta (tiempos como la 0.5.15)
+- **Arreglo de lentitud** de "7 y 8 sin hervor": la vista previa vuelve a pintar un solo frame; cada frame busca al mismo nivel que la 0.5.15; las mascaras de movimiento se calculan a baja resolucion; con camara en movimiento los tramos se calculan en paralelo.
+- Red de seguridad: si en un frame de prueba sale peor que la 0.5.15, se calcula como en la 0.5.15.
+- El pulido y afinado extra quedan solo para "Calidad de calculo" Alto / Maximo.
+- Medido fuera de GD con GIFs sinteticos y uno de las pruebas del repo, en un solo nucleo. NO compilado con el SDK de Geode ni probado en el editor.
+
 # v0.5.19-beta (detalle en lo que se mueve)
 - Metodos 7/8 sin hervor: las formas de la zona en movimiento se **afinan** (se corren, estiran y giran) para encajar en bordes y detalles, sin salirse de esa zona. Se prueba en el frame con mas movimiento y solo se aplica si ahi mejora (dibujos / anime con sujeto grande); en el resto no se gasta tiempo.
 - El fondo fijo lleva una pasada de afinado tambien en "Rapido".

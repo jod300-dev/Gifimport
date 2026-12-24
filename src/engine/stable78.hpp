@@ -38,8 +38,7 @@ inline std::vector<int32_t> ownerMap(const std::vector<Shape>& sh, int W, int H)
 
 // Pintado "de lujo" de UNA imagen (el fondo fijo o el primer frame): busqueda mas profunda que la del metodo normal (nivel 4-5, que
 // convert() no alcanza porque topa en 3). Solo se paga una vez por GIF.
-inline std::vector<Shape> paintBest(const Image& img, Method method, int budget, const Options& o) {      // o.quality = el ajuste del usuario
-    const int search = o.quality >= 1 ? 5 : 4;      // "Calidad de calculo": Rapido = 4, Normal o mas = 5
+inline std::vector<Shape> paintBest(const Image& img, Method method, int budget, const Options& o, int search) {
     const int W = img.w, H = img.h, thr = std::clamp(o.alphaThreshold, 1, 255);
     uint8_t mr, mg, mb;
     const Image target = compositeOnMean(img, thr, mr, mg, mb);
@@ -139,7 +138,7 @@ inline void polish(std::vector<Shape>& sh, const Image& t, int budget, uint32_t 
         sh.clear();
         for (auto const& s : all) if (!isBackdrop(s, W, H)) sh.push_back(s);
     }
-    if (!isCancelled(prog)) lsa::refineShapes(sh, t, &under, thr, deep ? 3 : 1, seed, long(sh.size()) * 400L);
+    if (deep && !isCancelled(prog)) lsa::refineShapes(sh, t, &under, thr, 3, seed, long(sh.size()) * 400L);
     for (auto& s : sh) if (s.z < 1) s.z = 1;
     sh.insert(sh.begin(), back);
     if (int(sh.size()) > room + 1) sh.resize(size_t(room + 1));
@@ -327,85 +326,128 @@ inline void refineMoving(std::vector<Shape>& sh, size_t first, const Image& targ
 
 } // namespace stab
 
-// Sustituye a convertFrames() en los metodos 7/8. `firstOnly` = vista previa (devuelve solo el primer frame, identico al final).
+// Sustituye a convertFrames() en los metodos 7/8. `firstOnly` = vista previa.
+//
+// REGLA DE TIEMPO (v0.5.20): no tardar mas que la 0.5.15.
+//   * Vista previa = UN frame, igual que la 0.5.15 (mas una pasada de reciclado, que cuesta centesimas).
+//   * Cada frame busca al MISMO nivel que la 0.5.15; solo el fondo (una vez) y los frames arrastrados buscan un nivel mas.
+//   * Si en un frame de prueba sale peor que la 0.5.15 (anime, colores planos), se calcula como en la 0.5.15.
+//   * Las mascaras de movimiento se calculan a baja resolucion.
+//   * Camara en movimiento: el GIF se parte en tramos que se calculan en paralelo con tus hilos.
+//   * "Calidad de calculo" Alto/Maximo activa el pulido y afinado extra (mas lento).
 inline std::vector<Result> convertStable(const GifData& g, const GifPlan& plan, Method method, const Options& opt,
                                          Progress* prog, int threads, bool firstOnly = false) {
     const int N = plan.count();
     if (N < 2 || (method != Method::Geometrize && method != Method::Hybrid)) return convertFrames(g, plan, method, opt, prog, threads);
     const int thr = std::clamp(opt.alphaThreshold, 1, 255), budget = std::max(1, opt.budget);
-    Options o = opt;
-    o.quality = std::max(opt.quality, 2);                               // minimo "Alta": se paga con lo que se deja de repintar
-    const int quality = effectiveQuality(o);
+    const bool deep = opt.quality >= 2;
+    const int level = effectiveQuality(opt);                        // el nivel de busqueda que usaria la 0.5.15
 
-    int W, H; geoRasterSize(g.frames[size_t(plan.idx[0])], o, true, W, H);
-    while (int64_t(W) * H * N > 24000000LL && std::max(W, H) > 96) { W = std::max(1, W * 9 / 10); H = std::max(1, H * 9 / 10); }   // memoria en GIFs muy largos
+    int W, H; geoRasterSize(g.frames[size_t(plan.idx[0])], opt, true, W, H);
+    while (int64_t(W) * H * N > 24000000LL && std::max(W, H) > 96) { W = std::max(1, W * 9 / 10); H = std::max(1, H * 9 / 10); }
     const size_t np = size_t(W) * H;
-    std::vector<Image> img(static_cast<size_t>(N)), sm(static_cast<size_t>(N));
-    lay::parallelFor(N, threads, [&](int i) {
+    auto load = [&](int i) {
         Image im = resizeArea(g.frames[size_t(plan.idx[size_t(i)])], W, H);
-        if (opt.grayscale) im = toGrayscale(im);
-        img[size_t(i)] = std::move(im);
+        return opt.grayscale ? toGrayscale(im) : im;
+    };
+
+    if (firstOnly) {                                                // vista previa: un solo frame
+        const Image im = load(0);
+        std::vector<Shape> sh = stab::paintBest(im, method, budget, opt, level);
+        stab::polish(sh, im, budget, opt.seed + 31u, thr, false, prog);
+        report(prog, 1.f);
+        return {stab::wrap(std::move(sh), W, H, im, opt)};
+    }
+
+    std::vector<Image> img(static_cast<size_t>(N)), low(static_cast<size_t>(N));
+    int lw, lh; fitSize(W, H, std::min(192, std::max(W, H)), lw, lh);
+    lay::parallelFor(N, threads, [&](int i) {
+        img[size_t(i)] = load(i);
+        low[size_t(i)] = lay::blur3(resizeArea(img[size_t(i)], lw, lh), thr);
     });
-    const lay::DenoiseCfg dc = lay::chooseDenoise({img[0], img[size_t(N / 2)], img[size_t(N - 1)]}, thr);
-    lay::parallelFor(N, threads, [&](int i) { sm[size_t(i)] = lay::blur3(lay::applyDenoise(img[size_t(i)], thr, dc), thr); });
-
-    // fondo = mediana temporal; mascara = donde cada frame difiere de el
-    Image med = lay::temporalMedian(img, thr);
-    const Image smMed = lay::temporalMedian(sm, thr);
+    if (isCancelled(prog)) return {};
+    // fondo = mediana temporal; mascara (a baja resolucion) = donde cada frame difiere de el
+    const Image lowMed = lay::temporalMedian(low, thr);
     std::vector<std::vector<uint8_t>> mask(static_cast<size_t>(N));
-    lay::parallelFor(N, threads, [&](int i) { mask[size_t(i)] = lay::changeMask(sm[size_t(i)], smMed, 24, 4, thr); });
-    double meanArea = 0;
-    for (auto const& m : mask) for (uint8_t v : m) meanArea += v;
-    meanArea /= double(np) * N;
-    report(prog, 0.1f);
+    std::vector<double> area(static_cast<size_t>(N), 0.0);
+    lay::parallelFor(N, threads, [&](int i) {
+        const std::vector<uint8_t> m = lay::changeMask(low[size_t(i)], lowMed, 24, std::max(1, (4 * lw + W / 2) / W), thr);      // 4 px de margen en el original
+        std::vector<uint8_t> full(np, 0);
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) full[size_t(y) * W + x] = m[size_t(y * lh / H) * lw + size_t(x * lw / W)];
+        double a = 0; for (uint8_t v : m) a += v;
+        area[size_t(i)] = a / double(m.size());
+        mask[size_t(i)] = std::move(full);
+    });
+    double meanArea = 0; for (double a : area) meanArea += a / N;
+    report(prog, 0.05f);
 
-    std::vector<Result> out(static_cast<size_t>(firstOnly ? 1 : N));
-    const int M = int(out.size());
+    std::vector<Result> out(static_cast<size_t>(N));
+    std::atomic<int> done{0};
+    // RED DE SEGURIDAD: cuanto rinde la 0.5.15 en un frame de muestra. Si el modo estable sale claramente peor ahi, se usa la 0.5.15.
+    auto plainPsnr = [&](int i) {
+        Result r = convert(g.frames[size_t(plan.idx[size_t(i)])], method, opt, nullptr);
+        lay::normalizeRaster(r, W, H);
+        return computePsnr(img[size_t(i)], renderShapes(r.shapes, W, H), thr);
+    };
 
     if (meanArea > 0.45) {                                              // ---- camara / casi todo se mueve ----
-        std::vector<Shape> prev;
-        double keyPsnr = 0; int rejected = 0;
-        for (int i = 0; i < M; ++i) {
-            if (isCancelled(prog)) break;
-            std::vector<Shape> sh;
-            bool ok = i > 0 && rejected < 4 && stab::followFrame(prev, img[size_t(i) - 1], img[size_t(i)], o, std::clamp(3 + opt.quality, 3, 5), opt.seed + uint32_t(i), sh);
-            if (ok && computePsnr(img[size_t(i)], renderShapes(sh, W, H), thr) < keyPsnr - 1.5) { ok = false; ++rejected; }
-            if (!ok) {
-                sh = stab::paintBest(img[size_t(i)], method, budget, opt);
-                keyPsnr = computePsnr(img[size_t(i)], renderShapes(sh, W, H), thr);      // referencia ANTES de pulir
-                stab::polish(sh, img[size_t(i)], budget, opt.seed + 31u, thr, opt.quality >= 1, prog);
-                if (rejected < 4) rejected = 0;
-            }
-            prev = sh;
-            out[size_t(i)] = stab::wrap(std::move(sh), W, H, img[size_t(i)], opt);
-            report(prog, 0.1f + 0.9f * float(i + 1) / float(M));
+        // un tramo por hilo: cada tramo empieza con un frame nuevo y los siguientes arrastran sus formas
+        {
+            const int p = std::max(1, N / 2);
+            std::vector<Shape> key, sh; double ref = 0;
+            lay::parallelFor(2, threads, [&](int k) { if (k == 0) key = stab::paintBest(img[size_t(p) - 1], method, budget, opt, level); else ref = plainPsnr(p); });
+            if (stab::followFrame(key, img[size_t(p) - 1], img[size_t(p)], opt, std::min(5, level + 1), opt.seed + uint32_t(p), sh)
+                && computePsnr(img[size_t(p)], renderShapes(sh, W, H), thr) < ref - 0.8)
+                return convertFrames(g, plan, method, opt, prog, threads);
         }
+        const int parts = std::clamp(std::min(threads, N / 6), 1, 8);
+        lay::parallelFor(parts, threads, [&](int k) {
+            const int first = N * k / parts, last = N * (k + 1) / parts;
+            std::vector<Shape> prev;
+            double keyPsnr = 0; int rejected = 0;
+            for (int i = first; i < last; ++i) {
+                if (isCancelled(prog)) return;
+                std::vector<Shape> sh;
+                bool ok = i > first && rejected < 4 && stab::followFrame(prev, img[size_t(i) - 1], img[size_t(i)], opt, std::min(5, level + 1), opt.seed + uint32_t(i), sh);
+                if (ok && computePsnr(img[size_t(i)], renderShapes(sh, W, H), thr) < keyPsnr - 1.5) { ok = false; ++rejected; }
+                if (!ok) {
+                    sh = stab::paintBest(img[size_t(i)], method, budget, opt, level);
+                    keyPsnr = computePsnr(img[size_t(i)], renderShapes(sh, W, H), thr);      // referencia ANTES de pulir
+                    stab::polish(sh, img[size_t(i)], budget, opt.seed + 31u, thr, deep, prog);
+                    if (rejected < 4) rejected = 0;
+                }
+                prev = sh;
+                out[size_t(i)] = stab::wrap(std::move(sh), W, H, img[size_t(i)], opt);
+                report(prog, 0.05f + 0.95f * float(done.fetch_add(1) + 1) / float(N));
+            }
+        });
         return out;
     }
 
     // ---- fondo fijo ----
+    const Image med = lay::temporalMedian(img, thr);
     // parte del presupuesto reservada a lo que se mueve, segun cuanto detalle tiene
     auto detail = [&](const Image& im, const std::vector<uint8_t>* m) {
         double e = 0;
-        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+        for (int y = 0; y < H; y += 2) for (int x = 0; x < W; x += 2) {
             if (m && !(*m)[size_t(y) * W + x]) continue;
-            const uint8_t* c = im.at(x, y); const uint8_t* r = im.at(std::min(W - 1, x + 1), y); const uint8_t* d = im.at(x, std::min(H - 1, y + 1));
+            const uint8_t* c = im.at(x, y); const uint8_t* r = im.at(std::min(W - 1, x + 2), y); const uint8_t* d = im.at(x, std::min(H - 1, y + 2));
             int v = 0; for (int k = 0; k < 4; ++k) v = std::max({v, std::abs(int(r[k]) - c[k]), std::abs(int(d[k]) - c[k])});
             e += 0.05 + std::min(1.0, double(v) / 60.0);
         }
         return e;
     };
-    double mine = 0; for (int i = 0; i < N; ++i) mine += detail(sm[size_t(i)], &mask[size_t(i)]) / N;
-    const double rest = detail(smMed, nullptr);
-    const double share = std::clamp(mine / std::max(1.0, mine + rest) * 1.3, 0.06, 0.5);
-
-    // parches: nivel 2 (3 si se mueve mucho, donde si se nota); el ajuste "Calidad de calculo" los sube hasta 5
-    const int patchQuality = std::clamp((meanArea > 0.2 && budget <= 1500 ? 3 : 2) + opt.quality, 2, 5);
-    Options bo = opt;
-    bo.budget = std::max(1, int(std::lround(budget * (1.0 - share))));
+    double mine = 0; for (int i = 0; i < N; ++i) mine += detail(img[size_t(i)], &mask[size_t(i)]) / N;
+    const double share = std::clamp(mine / std::max(1.0, mine + detail(med, nullptr)) * 1.3, 0.06, 0.5);
+    const int bgBudget = std::max(1, int(std::lround(budget * (1.0 - share))));
     const bool opaque = lay::opaqueCount(med, thr) == np;
+    const int probe = int(std::max_element(area.begin(), area.end()) - area.begin());        // el frame con mas movimiento
     std::vector<Shape> still;
-    still = stab::paintBest(med, method, bo.budget, bo);
+    double probeRef = 0;
+    lay::parallelFor(2, threads, [&](int k) {            // a la vez: el fondo y la referencia de la red de seguridad
+        if (k == 0) still = stab::paintBest(med, method, bgBudget, opt, std::min(5, level + 1));         // una sola vez: un nivel mas
+        else probeRef = plainPsnr(probe);
+    });
     if (opaque && (still.empty() || !stab::isBackdrop(still[0], W, H))) {   // 8: fondo liso debajo, asi nunca quedan huecos
         for (auto& s : still) s.z = int16_t(std::min(32000, int(s.z) + 1));
         double m[3] = {0, 0, 0};
@@ -414,14 +456,14 @@ inline std::vector<Result> convertStable(const GifData& g, const GifPlan& plan, 
         bg.r = uint8_t(m[0] / np + 0.5); bg.g = uint8_t(m[1] / np + 0.5); bg.b = uint8_t(m[2] / np + 0.5);
         still.insert(still.begin(), bg);
     }
-    stab::polish(still, med, bo.budget, opt.seed + 31u, thr, opt.quality >= 1, prog);
+    stab::polish(still, med, bgBudget, opt.seed + 31u, thr, deep, prog);
     const auto top = stab::ownerMap(still, W, H);
     std::vector<uint32_t> seen(still.size(), 0);
     for (int32_t t : top) if (t >= 0) ++seen[size_t(t)];
-    report(prog, 0.3f);
+    report(prog, 0.15f);
 
-    auto frameShapes = [&](int i, size_t& first, std::vector<uint8_t>& m) {
-        m = mask[size_t(i)];
+    auto frame = [&](int i) {
+        std::vector<uint8_t> m = mask[size_t(i)];
         const Image& target = img[size_t(i)];
         std::vector<uint32_t> inside(still.size(), 0);
         std::vector<char> drop(still.size(), 0);
@@ -436,39 +478,23 @@ inline std::vector<Result> convertStable(const GifData& g, const GifPlan& plan, 
         for (size_t p = 0; p < np; ++p) if (top[p] >= 0 && drop[size_t(top[p])]) m[p] = 1;
         std::vector<Shape> sh;
         for (size_t s = 0; s < still.size(); ++s) if (!drop[s]) sh.push_back(still[s]);
-        first = sh.size();
-        stab::paintInMask(sh, target, m, budget, o, patchQuality, opt.seed + 1009u);
+        const size_t first = sh.size();
+        stab::paintInMask(sh, target, m, budget, opt, level, opt.seed + 1009u);
         if (int(sh.size()) > budget) sh.resize(size_t(budget));
+        if (deep) stab::refineMoving(sh, first, target, m, thr, 2, opt.seed + 1009u);
+        confineShapes(sh, W, H);
+        compactZ(sh, W, H);
         return sh;
     };
-    auto finish = [&](std::vector<Shape>& sh) { confineShapes(sh, W, H); compactZ(sh, W, H); };
-    // El afinado de lo que se mueve cuesta tiempo y solo luce cuando el sujeto es grande y de colores planos (anime, dibujos).
-    // Se prueba en el frame con mas movimiento y se aplica a todos solo si ahi mejora de verdad. La vista previa hace la misma prueba.
-    int probe = 0;
-    { size_t most = 0; for (int i = 0; i < N; ++i) { size_t a = 0; for (uint8_t v : mask[size_t(i)]) a += v; if (a > most) { most = a; probe = i; } } }
-    const int tryRounds = opt.quality >= 1 ? 2 : 1;
-    size_t probeFirst = 0; std::vector<uint8_t> probeMask;
-    std::vector<Shape> plainProbe = frameShapes(probe, probeFirst, probeMask), fineProbe = plainProbe;
-    stab::refineMoving(fineProbe, probeFirst, img[size_t(probe)], probeMask, thr, tryRounds, opt.seed + 1009u);
-    finish(plainProbe); finish(fineProbe);
-    const double gain = computePsnr(img[size_t(probe)], renderShapes(fineProbe, W, H), thr)
-                      - computePsnr(img[size_t(probe)], renderShapes(plainProbe, W, H), thr);
-    const bool fine = gain >= (opt.quality >= 1 ? 0.06 : 0.2);
-    report(prog, 0.4f);
+    std::vector<Shape> probeShapes = frame(probe);
+    if (computePsnr(img[size_t(probe)], renderShapes(probeShapes, W, H), thr) < probeRef - 0.3)
+        return convertFrames(g, plan, method, opt, prog, threads);
 
-    std::atomic<int> done{0};
-    lay::parallelFor(M, threads, [&](int i) {
+    lay::parallelFor(N, threads, [&](int i) {
         if (isCancelled(prog)) return;
-        std::vector<Shape> sh;
-        if (i == probe) sh = fine ? fineProbe : plainProbe;
-        else {
-            size_t first = 0; std::vector<uint8_t> m;
-            sh = frameShapes(i, first, m);
-            if (fine) stab::refineMoving(sh, first, img[size_t(i)], m, thr, tryRounds, opt.seed + 1009u);
-            finish(sh);
-        }
+        std::vector<Shape> sh = i == probe ? probeShapes : frame(i);
         out[size_t(i)] = stab::wrap(std::move(sh), W, H, img[size_t(i)], opt);
-        report(prog, 0.4f + 0.6f * float(done.fetch_add(1) + 1) / float(M));
+        report(prog, 0.15f + 0.85f * float(done.fetch_add(1) + 1) / float(N));
     });
     return out;
 }
