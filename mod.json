@@ -8,7 +8,7 @@
 	},
 	"id": "patasma.gif_importer",
 	"name": "GIF Importer",
-	"version": "v0.5.15-beta",
+	"version": "v0.5.21-beta",
 	"developer": "Patasma",
 	"description": "Importa GIFs animados al editor usando Alpha triggers (o Toggle triggers, menos lag) + Spawn triggers en bucle infinito. Eliges objetos por frame y metodo de imagen (17 metodos + 18 por capas + 19 arbol de deltas + 20-29 capas LSA). Anti-lag por partes y anti-kick opcionales. BETA.",
 	"resources": {
@@ -322,6 +322,12 @@
 			"default": true,
 			"name": "Volcado de UI: incluir toda la escena",
 			"description": "Ademas del volcado de la ventana, guarda <cy>ui_FECHA_MOTIVO_escena.txt</c> con el arbol de nodos de toda la escena (el editor incluido, hasta 3000 nodos y 60 hijos por nodo). Util si el fallo es de otra parte de la pantalla, p. ej. el boton del importador en la barra del editor."
+		},
+		"stable-78": {
+			"type": "bool",
+			"default": true,
+			"name": "Metodos 7 y 8: sin hervor",
+			"description": "Cada <cy>toma</c> del GIF tiene un frame clave pintado con mas esmero; los demas heredan sus formas y solo repintan <cg>lo que cambia</c>. La vista previa es un frame sin ese esmero (el resultado sale algo mejor). Apagado: cada frame se calcula desde cero. <cy>Calidad de calculo</c> en Alto o Maximo tarda varias veces mas."
 		},
 		"title-layered": {
 			"name": "Capas (metodo 18)",

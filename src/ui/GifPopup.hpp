@@ -35,6 +35,8 @@ protected:
         int id = 0;
         gdx::Result result;
         gdx::GifPlan plan;                                   // metodo 18
+        bool stable = false;                                 // 7/8 sin hervor
+        int threads = 2;
         std::shared_ptr<gdx::LayeredAnim> layered;           // metodo 18: capas completas (el result es el frame 0 montado)
         std::atomic<bool> done{false};
     };
@@ -46,6 +48,7 @@ protected:
         gdx::Method method = gdx::Method::BSP;
         gdx::Options opt;
         int threads = 2;
+        bool stable = false;                                 // 7/8 sin hervor
         std::vector<gdx::Result> results;
         bool useCh = false;                                  // check "canales": sin HSV, canal 1 nunca, desde el 2
         int paletteK = 128;
@@ -98,6 +101,8 @@ protected:
     int lsaKind() const { return m_method > kTreeIndex ? m_method - kTreeIndex : 0; }   // 1..10 = metodos 20..29
     gdx::Method method() const { return layered() ? gdx::Method::BSP : gdx::Method(m_method); }
     gdx::LayeredOptions makeLayeredOptions() const;
+    bool stableOn() const;      // metodos 7/8 sin hervor (ajuste "stable-78", engine/stable78.hpp)
+    int threadCount() const;
     std::string layeredKey() const;
     gdx::Options makeOptions(int perFrame) const;
     gdx::GdExportOptions makeExportOptions() const;

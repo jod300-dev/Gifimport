@@ -1,3 +1,8 @@
+# v0.5.21-beta (7/8 por tomas)
+- Parte de la version "m78-antiboil": conserva su pintor mejorado (`geometrize.hpp`).
+- Sustituye su fondo unico (60 % / 40 %) por **frames clave por toma** (`src/engine/stable78.hpp`): los demas frames heredan las formas y solo repintan lo que cambia; descuenta desplazamientos de camara.
+- Medido fuera de GD en un solo nucleo. NO compilado con el SDK de Geode ni probado en el editor.
+
 # v0.5.15-beta (boton "Desorden")
 - **Nuevo boton "DESORDEN" en la barra Edit del editor**: reparte AL AZAR todos los objetos del ultimo GIF colocado (todos los frames / capas, sin triggers) en **10 partes**. Cada parte lleva un grupo nuevo y se desplaza lejos de la imagen (por la izquierda o la derecha y hacia arriba, nunca encima de ella). Debajo del GIF se crean **10 Move triggers con "Touch trigger" activado** (uno por parte, pegados en fila, duracion 0) que devuelven cada parte a su sitio: cuando el cubo toca los diez, el GIF queda completo y exacto en el punto original.
 - Los Move son relativos, asi que se suman a los del anti-lag (que mueven los grupos C(k)) sin pisarlos. Comprobado en `tests/scramble_test.cpp` con el simulador (metodos 3, 18 y 21, con anti-lag y con anti-kick): sin tocar el GIF esta desordenado en el 100 % de los objetos, y tras ejecutar los 10 Move cada objeto queda exactamente donde quedaria sin desordenar (0 diferencias en todos los instantes del bucle).

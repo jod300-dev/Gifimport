@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include "diag.hpp"
+#include "stable78.hpp"
 #include "UiCollect.hpp"      // volcado de la interfaz (ajuste "ui-dump")
 #include "Layout.hpp"         // geometria de la ventana (la misma que prueba tests/layout_test.cpp)
 #include "FitText.hpp"        // encaje de texto en una caja
@@ -524,6 +525,17 @@ void GifPopup::startPlacement(std::string const& chain, size_t objectCount, std:
 }
 
 // Metodo 18: 'Objetos por frame' x frames es el total que se reparte entre las capas.
+bool GifPopup::stableOn() const {
+    if (layered()) return false;
+    const gdx::Method m = method();
+    return (m == gdx::Method::Geometrize || m == gdx::Method::Hybrid) && Mod::get()->getSettingValue<bool>("stable-78");
+}
+
+int GifPopup::threadCount() const {
+    unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+    return int(std::clamp<unsigned>(unsigned(std::max(1, Mod::get()->getSettingValue<int>("threads"))), 1u, hw));
+}
+
 gdx::LayeredOptions GifPopup::makeLayeredOptions() const {
     auto* mod = Mod::get();
     gdx::LayeredOptions lo;
@@ -626,9 +638,17 @@ void GifPopup::recompute(float) {
         return;
     }
 
+    job->plan = plan;
+    job->stable = stableOn();
+    job->threads = threadCount();
     std::thread([job]() {
         try {
-            job->result = gdx::convert(job->gif->frames[size_t(job->frameIdx)], job->method, job->opt, &job->prog);
+            if (job->stable) {                  // usa todos los frames para el fondo, pero solo pinta el primero (igual al final)
+                auto v = gdx::convertStable(*job->gif, job->plan, job->method, job->opt, &job->prog, job->threads, true);
+                if (!v.empty()) job->result = std::move(v.front());
+            } else {
+                job->result = gdx::convert(job->gif->frames[size_t(job->frameIdx)], job->method, job->opt, &job->prog);
+            }
         } catch (...) {
             job->result = gdx::Result{};
             job->result.note = "Error interno al calcular";
@@ -851,9 +871,11 @@ void GifPopup::onPlace(CCObject*) {
 
     job->useCh = m_chan;
     job->paletteK = paletteSize();
+    job->stable = stableOn();
     std::thread([job]() {
         try {
-            job->results = gdx::convertFrames(*job->gif, job->plan, job->method, job->opt, &job->prog, job->threads);
+            job->results = job->stable ? gdx::convertStable(*job->gif, job->plan, job->method, job->opt, &job->prog, job->threads)
+                                       : gdx::convertFrames(*job->gif, job->plan, job->method, job->opt, &job->prog, job->threads);
             if (job->useCh && !job->results.empty()) job->palette = gdx::quantizeFrames(job->results, job->paletteK);   // paleta comun, canales desde el 2
         } catch (...) {
             job->results.clear();
@@ -946,7 +968,7 @@ std::string GifPopup::settingsText() const {
     for (const char* k : {"max-total-objects", "first-group", "threads", "lag-chunk-objects", "lag-far", "lag-far-step", "lag-far-max", "anti-kick-max-cell", "anti-kick-height", "max-raster", "alpha-threshold", "color-channel", "black-channel", "white-channel", "layered-tolerance", "layered-palette-size"})
         st << k << " = " << mod->getSettingValue<int>(k) << "\n";
     for (const char* k : {"speed", "min-delay", "lag-lead", "bleed", "layered-reuse"}) st << k << " = " << mod->getSettingValue<double>(k) << "\n";
-    for (const char* k : {"triggers-at-start", "flip-rotation", "select-after", "invert-ink", "layered-rotated", "layered-denoise", "use-toggles", "anti-lag", "lag-spread", "anti-kick", "save-report", "ui-dump", "ui-dump-auto", "ui-dump-scene"})
+    for (const char* k : {"triggers-at-start", "flip-rotation", "select-after", "invert-ink", "layered-rotated", "layered-denoise", "stable-78", "use-toggles", "anti-lag", "lag-spread", "anti-kick", "save-report", "ui-dump", "ui-dump-auto", "ui-dump-scene"})
         st << k << " = " << (mod->getSettingValue<bool>(k) ? "true" : "false") << "\n";
     for (const char* k : {"place-mode", "quality", "compute-effort", "layered-mode", "layered-flat"}) st << k << " = " << mod->getSettingValue<std::string>(k) << "\n";
     st << "[ventana]\nindice de metodo = " << m_method << " (metodo " << (m_method + 1) << ")\nobjetos por frame = " << m_perFrame << "\nlado largo (u) = " << m_sizeU
