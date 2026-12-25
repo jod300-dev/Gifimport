@@ -233,6 +233,7 @@ inline Result convertImpl(const Image& srcIn, Method method, const Options& opt,
 inline Result convert(const Image& srcIn, Method method, const Options& opt, Progress* prog = nullptr) {
     Result r = convertImpl(srcIn, method, opt, prog);
     sanitizeResult(r);
+    if (method == Method::Geometrize || method == Method::Hybrid) capLayers(r.shapes);
     return r;
 }
 

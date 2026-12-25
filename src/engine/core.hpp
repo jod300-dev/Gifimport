@@ -68,6 +68,8 @@ struct Options {
     float edgeWeight = 0.f;              // 0 = desactivado. >0: los pixeles de borde pesan hasta 1+edgeWeight veces en el pintor (contornos mas nitidos)
     float hybridFraction = -1.f;         // fracción del presupuesto para la base BSP del híbrido (<0 = automática)
     uint32_t seed = 1337;
+    bool deepSearch = false;             // metodos 7/8: busqueda 2x/2x (lo activa stable78 donde sobra tiempo)
+    bool stable78 = true;                // metodos 7/8 en GIF: coherencia entre frames (anti-hervor, stable78.hpp)
     bool invertInk = false;              // estilos monocromos: tinta blanca sobre fondo negro
     float asciiAspect = 1.0f;            // ASCII: alto/ancho de una celda de carácter (según la fuente)
     // ---- estilos ligeros (9-18) ----

@@ -20,6 +20,7 @@
 #include "engine.hpp"
 #include "gdexport.hpp"
 #include "giflag.hpp"       // anti-lag (partes) y anti-kick
+#include "stable78.hpp"     // metodos 7/8 sin hervor
 #ifndef STBI_NO_STDIO
 #define STBI_NO_STDIO
 #endif
@@ -225,6 +226,10 @@ inline int gifPerFrameBudget(int requested, int frames, int maxTotal, int extraO
 inline std::vector<Result> convertFrames(const GifData& g, const GifPlan& plan, Method method, const Options& opt,
                                          Progress* prog, int threads) {
     const int n = plan.count();
+    if (opt.stable78 && (method == Method::Geometrize || method == Method::Hybrid)) {
+        std::vector<Result> st = convertStable(g.frames, plan.idx, method, opt, prog, threads);
+        if (!st.empty()) return st;                       // vacio: no conviene, se convierte frame a frame
+    }
     std::vector<Result> out;
     out.resize(size_t(n));
     std::atomic<int> next{0}, done{0};

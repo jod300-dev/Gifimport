@@ -129,4 +129,12 @@ inline void sanitizeResult(Result& r) {
     if (!r.mono && mz > 64) compactZ(r.shapes, r.rasterW, r.rasterH);
 }
 
+// Metodos 7 y 8: ningun objeto por encima de la capa 64 (con la busqueda afinada se apilan mas en los bordes). Los que sobran son
+// retoques minimos; quitarlos no cambia la capa de los demas. Devuelve cuantos quito.
+inline size_t capLayers(std::vector<Shape>& sh, int maxZ = 64) {
+    const size_t n = sh.size();
+    sh.erase(std::remove_if(sh.begin(), sh.end(), [maxZ](const Shape& s) { return s.z > maxZ; }), sh.end());
+    return n - sh.size();
+}
+
 } // namespace gdx
