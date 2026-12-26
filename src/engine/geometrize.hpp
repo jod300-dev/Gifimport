@@ -41,6 +41,8 @@ public:
     void setSizeFloor(float k) { sizeK = k; }
     // v0.5.9: probabilidad de que una forma nueva nazca ALINEADA con el contorno local (alargada a lo largo de la linea). 0 = como antes.
     void setOrient(float p) { orientP = p; }
+    // Donde empieza la progresion de tamanos (0 = formas grandes; 0,35 = el lienzo ya esta casi hecho)
+    void setStart(float f) { start = f; }
     // Busqueda afinada (metodos 7 y 8): el doble de candidatos en el mismo tiempo (preseleccion saltando filas) y ajuste moviendo
     // un borde cada vez, que converge mucho mejor. Desactivada, run() busca como siempre (metodos 18-29).
     void setBoost(bool on, float mMul = 2.f, float kMul = 1.5f) { boost = on; mulM = mMul; mulK = kMul; }
@@ -91,7 +93,7 @@ public:
             // distribución de probabilidad por tiles (más error => más probable)
             for (size_t t = dirty; t < tileErr.size(); ++t) prefix[t + 1] = prefix[t] + tileErr[t] + 1e-3;
             dirty = tileErr.size();
-            float frac = float(i) / std::max(1, count);
+            float frac = start + (1.f - start) * float(i) / std::max(1, count);
             float fin = 0.012f;                                              // factor final de tamano (como siempre)
             if (sizeK > 0.f) { const float area = float(W) * float(H); const float endS = std::max(2.0f, sizeK * std::sqrt(area / float(std::max(1, count)))); fin = std::clamp(endS / (L * 0.6f), 0.012f, 0.6f); }
             float maxS = std::max(2.0f, L * 0.6f * std::pow(fin, frac));
@@ -130,7 +132,7 @@ private:
     struct Acc { int32_t r = 0, g = 0, b = 0, w = 0; int64_t tt = 0, e = 0; };   // suma acumulada de una fila hasta x (exclusive)
     std::vector<Acc> pre;                                                // (W + 1) por fila
     struct Ev { double gain = -1e300, mr = 0, mg = 0, mb = 0; };
-    int W, H; float L; float sizeK = 0.f; float orientP = 0.f;
+    int W, H; float L; float sizeK = 0.f; float orientP = 0.f; float start = 0.f;
     bool boost = false; float mulM = 2.f, mulK = 1.5f;
     mutable int stepRows = 0, lastStep = 1;     // preseleccion: se evalua 1 de cada lastStep filas
     size_t dirty = 0;                            // primer tile cuyo error cambio desde el ultimo prefijo

@@ -483,6 +483,7 @@ gdx::Options GifPopup::makeOptions(int perFrame) const {
     // Metodos 7 y 8: coherencia entre frames (sin hervor) y trazos orientados (ver engine/stable78.hpp)
     o.stable78 = mod->getSettingValue<bool>("anti-boil");
     if (o.stable78) o.orient = gdx::stab::kOrient;
+    o.fixedBackground = o.stable78 && mod->getSettingValue<bool>("fixed-background");
     o.invertInk = mod->getSettingValue<bool>("invert-ink");
     // Sin canales libres: color por HSV sobre el canal base, y los estilos de tinta usan los canales 1010/1011.
     o.colorChannels = false;
@@ -854,6 +855,13 @@ void GifPopup::onPlace(CCObject*) {
 
     job->useCh = m_chan;
     job->paletteK = paletteSize();
+    {   // la capa fija cuenta dentro del maximo total de objetos
+        const int nf = job->plan.count();
+        job->opt.fixedMax = std::max(0, maxTotal() - lagReserve(nf) - nf * job->opt.budget - (m_chan ? paletteSize() : 0));
+        auto* mod = Mod::get();                                 // anti-kick: la capa fija comparte celdas con el frame que esta cerca
+        if (mod->getSettingValue<bool>("anti-kick"))
+            job->opt.fixedMax = std::min<int>(job->opt.fixedMax, int(mod->getSettingValue<int>("anti-kick-max-cell")) * 5 / 4);
+    }
     std::thread([job]() {
         try {
             job->results = gdx::convertFrames(*job->gif, job->plan, job->method, job->opt, &job->prog, job->threads);
@@ -949,7 +957,7 @@ std::string GifPopup::settingsText() const {
     for (const char* k : {"max-total-objects", "first-group", "threads", "lag-chunk-objects", "lag-far", "lag-far-step", "lag-far-max", "anti-kick-max-cell", "anti-kick-height", "max-raster", "alpha-threshold", "color-channel", "black-channel", "white-channel", "layered-tolerance", "layered-palette-size"})
         st << k << " = " << mod->getSettingValue<int>(k) << "\n";
     for (const char* k : {"speed", "min-delay", "lag-lead", "bleed", "layered-reuse"}) st << k << " = " << mod->getSettingValue<double>(k) << "\n";
-    for (const char* k : {"triggers-at-start", "flip-rotation", "select-after", "invert-ink", "layered-rotated", "layered-denoise", "use-toggles", "anti-lag", "lag-spread", "anti-kick", "save-report", "ui-dump", "ui-dump-auto", "ui-dump-scene"})
+    for (const char* k : {"triggers-at-start", "flip-rotation", "select-after", "invert-ink", "anti-boil", "fixed-background", "layered-rotated", "layered-denoise", "use-toggles", "anti-lag", "lag-spread", "anti-kick", "save-report", "ui-dump", "ui-dump-auto", "ui-dump-scene"})
         st << k << " = " << (mod->getSettingValue<bool>(k) ? "true" : "false") << "\n";
     for (const char* k : {"place-mode", "quality", "compute-effort", "layered-mode", "layered-flat"}) st << k << " = " << mod->getSettingValue<std::string>(k) << "\n";
     st << "[ventana]\nindice de metodo = " << m_method << " (metodo " << (m_method + 1) << ")\nobjetos por frame = " << m_perFrame << "\nlado largo (u) = " << m_sizeU
@@ -1131,6 +1139,13 @@ void GifPopup::finishBuild(std::shared_ptr<BuildJob> job) {
                 frames = job->results;
                 if (job->useCh) pal = job->palette;
             }
+            for (auto& r : frames) {                            // sin triggers: cada frame lleva su copia del fondo fijo
+                if (!r.fixed) continue;
+                std::vector<gdx::Shape> all = *r.fixed;
+                int top = 0; for (auto const& sh : all) top = std::max<int>(top, sh.z + 1);
+                for (auto sh : r.shapes) { sh.z = int16_t(sh.z + top); all.push_back(sh); }
+                r.shapes = std::move(all); r.fixed.reset();
+            }
             std::string e2;
             std::string s2 = gdx::buildFrameSheet(frames, p, pal, firstCh, solo, &e2);
             if (s2.empty()) {
@@ -1167,6 +1182,7 @@ void GifPopup::finishBuild(std::shared_ptr<BuildJob> job) {
 
     size_t shapes = 0;
     for (auto& r : job->results) shapes += r.shapes.size();
+    if (auto const* fx = gdx::detail::fixedLayer(job->results)) shapes += fx->size();   // fondo fijo: una sola vez
     size_t count = shapes + size_t(gdx::gifTriggerCount(N)) + (job->useCh && !isLay ? job->palette.size() : size_t(0));   // + 1 Color trigger por canal
     int groupCount = gdx::gifGroupCount(N);
     if (isLay) {

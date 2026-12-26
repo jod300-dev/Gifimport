@@ -3,6 +3,7 @@
 //  Sin dependencias de Geode: se puede compilar y probar en cualquier PC.
 // ============================================================================
 #pragma once
+#include <memory>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -69,6 +70,8 @@ struct Options {
     float hybridFraction = -1.f;         // fracción del presupuesto para la base BSP del híbrido (<0 = automática)
     uint32_t seed = 1337;
     bool deepSearch = false;             // metodos 7/8: busqueda 2x/2x (lo activa stable78 donde sobra tiempo)
+    bool fixedBackground = true;         // metodos 7/8 en GIF: si el fondo no se mueve, se dibuja una sola vez (static78.hpp)
+    int fixedMax = -1;                   // tope de objetos de esa capa fija (-1 = sin tope)
     bool stable78 = true;                // metodos 7/8 en GIF: coherencia entre frames (anti-hervor, stable78.hpp)
     bool invertInk = false;              // estilos monocromos: tinta blanca sobre fondo negro
     float asciiAspect = 1.0f;            // ASCII: alto/ancho de una celda de carácter (según la fuente)
@@ -99,6 +102,7 @@ struct Progress {
 };
 
 struct Result {
+    std::shared_ptr<const std::vector<Shape>> fixed;   // capa FIJA comun a todos los frames (fondo quieto), dibujada debajo
     std::vector<Shape> shapes;
     int rasterW = 0, rasterH = 0;        // tamaño del raster al que se refieren las formas
     float aspect = 1.f;                  // ancho/alto de la imagen original

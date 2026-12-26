@@ -21,6 +21,7 @@
 #include "gdexport.hpp"
 #include "giflag.hpp"       // anti-lag (partes) y anti-kick
 #include "stable78.hpp"     // metodos 7/8 sin hervor
+#include "static78.hpp"     // metodos 7/8: fondo quieto como capa fija
 #ifndef STBI_NO_STDIO
 #define STBI_NO_STDIO
 #endif
@@ -227,6 +228,10 @@ inline std::vector<Result> convertFrames(const GifData& g, const GifPlan& plan, 
                                          Progress* prog, int threads) {
     const int n = plan.count();
     if (opt.stable78 && (method == Method::Geometrize || method == Method::Hybrid)) {
+        if (opt.fixedBackground) {
+            std::vector<Result> bgs = convertStatic(g.frames, plan.idx, opt, prog, threads);
+            if (!bgs.empty()) return bgs;                 // fondo quieto: capa fija + frames
+        }
         std::vector<Result> st = convertStable(g.frames, plan.idx, method, opt, prog, threads);
         if (!st.empty()) return st;                       // vacio: no conviene, se convierte frame a frame
     }
@@ -470,6 +475,19 @@ inline void emitFlatTriggers(std::string& out, const GifExportParams& p, const G
 } // namespace detail
 
 // results = un Result por frame del plan. Devuelve "" si algo no cuadra (errmsg explica).
+// ---- capa fija (Result::fixed, ver static78.hpp): comun a los dos exportadores de frames planos -------------------------------
+namespace detail {
+inline const std::vector<Shape>* fixedLayer(const std::vector<Result>& results) {
+    for (auto const& r : results) if (r.fixed && !r.fixed->empty()) return r.fixed.get();
+    return nullptr;
+}
+inline int fixedSpan(const std::vector<Shape>* f) {             // niveles de z que ocupa (los frames van encima)
+    int z = 0;
+    if (f) for (auto const& s : *f) z = std::max<int>(z, s.z + 1);
+    return z;
+}
+} // namespace detail
+
 inline std::string buildGifString(const std::vector<Result>& results, const GifPlan& plan,
                                   const GifExportParams& p, std::string* errmsg = nullptr) {
     auto fail = [&](const char* m) { if (errmsg) *errmsg = m; return std::string(); };
@@ -487,13 +505,25 @@ inline std::string buildGifString(const std::vector<Result>& results, const GifP
 
     // El editor no ejecuta triggers: todos los frames se ven apilados. El frame 0 va ENCIMA (z-order mayor) para que en el
     // editor se vea limpio; en el juego solo hay un frame visible a la vez, asi que el orden entre frames no importa.
-    const std::vector<int> zBands = detail::frameBands(results, p.eo.zBase);
+    const std::vector<Shape>* fixed = detail::fixedLayer(results);
+    const std::vector<int> zBands = detail::frameBands(results, p.eo.zBase + detail::fixedSpan(fixed));
 
     // --- objetos de cada frame, cada uno en su grupo G_i (con anti-lag: los grupos que esperan lejos van desplazados y llevan el grupo de su parte)
     const std::vector<int> src = detail::frameSources(results);          // frames vacios: se repite el anterior (sin hueco)
     const Result& r0 = results[size_t(src[0])];
     const GdSize sz = gdImageSize(r0, p.eo);
     std::vector<detail::LagItem> items;
+    if (fixed) {                                                        // fondo fijo: sin grupo de frame, siempre visible, debajo
+        detail::LagItem it;
+        it.make = [&, fixed](double dx, double dy, int extra) {
+            Result r; r.rasterW = r0.rasterW; r.rasterH = r0.rasterH; r.aspect = r0.aspect; r.shapes = *fixed;
+            GdExportOptions eo = p.eo;
+            eo.groupStr = extra > 0 ? std::to_string(extra) : std::string();
+            eo.originX += dx; eo.originY += dy; eo.monoFastPath = false; eo.bleed = 0.0;
+            return toGdString(r, eo);
+        };
+        items.push_back(std::move(it));
+    }
     for (int i = 0; i < N; ++i) {
         if (results[size_t(i)].shapes.empty()) continue;
         detail::LagItem it; it.group = G0 + i;
@@ -507,6 +537,7 @@ inline std::string buildGifString(const std::vector<Result>& results, const GifP
             eo.originX += dx; eo.originY += dy;
             eo.zBase = zBands[size_t(i)];
             eo.monoFastPath = r.mono && !r.colored;
+            if (fixed) eo.bleed = 0.0;
             return toGdString(r, eo);
         };
         items.push_back(std::move(it));

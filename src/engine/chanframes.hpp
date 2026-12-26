@@ -20,6 +20,9 @@ inline std::vector<std::array<uint8_t, 3>> quantizeFrames(std::vector<Result>& r
     K = std::clamp(K, 2, 999 - kFirstColorChannel + 1);
     std::map<uint32_t, double> hist;
     for (auto& r : results) for (auto& sh : r.shapes) hist[lay::colKey(sh.r, sh.g, sh.b)] += double(sh.w) * sh.h + 1.0;
+    const std::vector<Shape>* fx = detail::fixedLayer(results);
+    std::vector<Shape> fixedCopy;
+    if (fx) { fixedCopy = *fx; for (auto& sh : fixedCopy) hist[lay::colKey(sh.r, sh.g, sh.b)] += (double(sh.w) * sh.h + 1.0) * double(results.size()); }
     std::vector<std::array<uint8_t, 3>> out;
     if (hist.empty()) return out;
     auto pal = lay::buildPalette(hist, K);
@@ -34,6 +37,11 @@ inline std::vector<std::array<uint8_t, 3>> quantizeFrames(std::vector<Result>& r
     for (auto& r : results) {
         for (auto& sh : r.shapes) { int bi = nearest(sh.r, sh.g, sh.b); sh.r = pal[size_t(bi)][0]; sh.g = pal[size_t(bi)][1]; sh.b = pal[size_t(bi)][2]; used[size_t(bi)] = 1; }
         r.colored = true;
+    }
+    if (fx) {
+        for (auto& sh : fixedCopy) { int bi = nearest(sh.r, sh.g, sh.b); sh.r = pal[size_t(bi)][0]; sh.g = pal[size_t(bi)][1]; sh.b = pal[size_t(bi)][2]; used[size_t(bi)] = 1; }
+        const auto shared = std::make_shared<const std::vector<Shape>>(std::move(fixedCopy));
+        for (auto& r : results) if (r.fixed) r.fixed = shared;
     }
     for (size_t j = 0; j < pal.size(); ++j) if (used[j]) out.push_back(pal[j]);
     return out;
@@ -68,11 +76,26 @@ inline std::string buildGifStringCh(const std::vector<Result>& results, const Gi
     for (auto& r : results) total += r.shapes.size();
     if (total == 0) return fail("Ningun frame genero objetos");
     out.reserve(total * 100 + size_t(gifTriggerCount(N) + int(palette.size())) * 90);
-    const std::vector<int> zBands = detail::frameBands(results, p.eo.zBase);   // bandas de z disjuntas por frame (frame 0 arriba)
+    const std::vector<Shape>* fixed = detail::fixedLayer(results);
+    const std::vector<int> zBands = detail::frameBands(results, p.eo.zBase + detail::fixedSpan(fixed));   // bandas de z disjuntas por frame (frame 0 arriba)
     const std::vector<int> src = detail::frameSources(results);          // frames vacios: se repite el anterior (sin hueco)
     const Result& r0 = results[size_t(src[0])];
     const GdSize sz = gdImageSize(r0, p.eo);
     std::vector<detail::LagItem> items;                                  // objetos de cada frame en su grupo G_i (con anti-lag: ver emitItems)
+    if (fixed) {                                                        // fondo fijo: sin grupo de frame, siempre visible, debajo
+        detail::LagItem it;
+        it.make = [&, fixed](double dx, double dy, int extra) {
+            Result r; r.rasterW = r0.rasterW; r.rasterH = r0.rasterH; r.aspect = r0.aspect; r.shapes = *fixed; r.colored = true;
+            GdExportOptions eo = p.eo;
+            eo.groupStr = extra > 0 ? std::to_string(extra) : std::string();
+            eo.originX += dx; eo.originY += dy; eo.monoFastPath = false; eo.bleed = 0.0;   // debajo hay un fondo completo: sin rendijas
+            ChannelMap cm = buildChannelMap(r);
+            eo.channels.assign(cm.colors.size(), 0);
+            for (size_t k = 0; k < cm.colors.size(); ++k) eo.channels[k] = chOf.at(lay::colKey(cm.colors[k][0], cm.colors[k][1], cm.colors[k][2]));
+            return toGdString(r, eo);
+        };
+        items.push_back(std::move(it));
+    }
     for (int i = 0; i < N; ++i) {
         if (results[size_t(i)].shapes.empty()) continue;
         detail::LagItem it; it.group = G0 + i;
@@ -86,6 +109,7 @@ inline std::string buildGifStringCh(const std::vector<Result>& results, const Gi
             eo.originX += dx; eo.originY += dy;
             eo.zBase = zBands[size_t(i)];
             eo.monoFastPath = false;
+            if (fixed) eo.bleed = 0.0;                                // engordar los rectangulos solo emborrona: el fondo fijo tapa las rendijas
             ChannelMap cm = buildChannelMap(r);                          // orden de aparicion de los colores de ESTE frame -> canal global
             eo.channels.assign(cm.colors.size(), 0);
             for (size_t k = 0; k < cm.colors.size(); ++k) eo.channels[k] = chOf.at(lay::colKey(cm.colors[k][0], cm.colors[k][1], cm.colors[k][2]));

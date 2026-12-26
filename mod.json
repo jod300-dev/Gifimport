@@ -8,7 +8,7 @@
 	},
 	"id": "patasma.gif_importer",
 	"name": "GIF Importer",
-	"version": "v0.5.19-beta",
+	"version": "v0.5.20-beta",
 	"developer": "Patasma",
 	"description": "Importa GIFs animados al editor usando Alpha triggers (o Toggle triggers, menos lag) + Spawn triggers en bucle infinito. Eliges objetos por frame y metodo de imagen (17 metodos + 18 por capas + 19 arbol de deltas + 20-29 capas LSA). Anti-lag por partes y anti-kick opcionales. BETA.",
 	"resources": {
@@ -189,6 +189,12 @@
 			"default": true,
 			"name": "Sin hervor (metodos 7 y 8)",
 			"description": "Las zonas del GIF que no se mueven usan <cg>exactamente los mismos objetos</c> en todos los frames (no hierven), se filtra el ruido del GIF y los trazos siguen los contornos. Si casi todo se mueve, cada frame se calcula entero como antes."
+		},
+		"fixed-background": {
+			"type": "bool",
+			"default": true,
+			"name": "Fondo fijo (metodos 7 y 8)",
+			"description": "Si el fondo del GIF no se mueve, se dibuja <cg>una sola vez</c> (con el doble de objetos de un frame) y los objetos de cada frame van enteros a lo que cambia. Necesita \"Sin hervor\" activado."
 		},
 		"compute-effort": {
 			"type": "string",

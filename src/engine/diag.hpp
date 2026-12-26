@@ -62,6 +62,13 @@ inline std::vector<uint8_t> flatten(const Image& im) {
 inline Image toRgbaOpaque(const std::vector<uint8_t>& rgb, int w, int h) { Image im; im.w = w; im.h = h; im.rgba.resize(size_t(w) * h * 4); for (size_t i = 0; i < size_t(w) * h; ++i) { for (int c = 0; c < 3; ++c) im.rgba[i * 4 + size_t(c)] = rgb[i * 3 + size_t(c)]; im.rgba[i * 4 + 3] = 255; } return im; }
 inline Image renderResultImage(const Result& r) {
     if (!r.previewImg.rgba.empty() && r.previewImg.w > 0) return r.previewImg;
+    if (r.fixed) {                                  // fondo fijo debajo de las formas del frame
+        std::vector<Shape> all = *r.fixed;
+        for (auto& sh : all) sh.z = 0;
+        all.insert(all.end(), r.shapes.begin(), r.shapes.end());
+        std::stable_sort(all.begin(), all.end(), [](const Shape& a, const Shape& b) { return a.z < b.z; });
+        return renderShapes(all, std::max(1, r.rasterW), std::max(1, r.rasterH));
+    }
     return renderShapes(r.shapes, std::max(1, r.rasterW), std::max(1, r.rasterH));
 }
 inline double psnrRgb(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {

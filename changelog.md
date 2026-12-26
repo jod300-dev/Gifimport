@@ -1,3 +1,11 @@
+# v0.5.20-beta (fondo fijo, metodos 7 y 8)
+- **Fondo quieto = una sola capa**: se dibuja una vez, debajo y sin moverse; los objetos de cada frame van a lo que cambia (ajuste "fixed-background").
+- Cada objeto colocado se **reajusta** contando solo lo que se ve de el (engine/refine.hpp).
+- Si el fondo se mueve o el GIF tiene transparencia, todo funciona como en v0.5.19.
+- Con fondo fijo se quita el margen de 0,15 u de los rectangulos, y con anti-kick la capa se limita a 1,25 x "anti-kick-max-cell".
+- En modo fondo fijo, los metodos 7 y 8 dan el mismo resultado.
+- NO compilado con el SDK de Geode ni probado en GD.
+
 # v0.5.19-beta (metodos 7 y 8)
 - **Mucha mas nitidez en el mismo tiempo de calculo**: 1,5x-2x candidatos por objeto gracias a una preseleccion que salta filas, ajuste
   moviendo un borde cada vez y un motor mas rapido. En las pruebas (PC, 1 nucleo), entre +2,4 y +7 dB con 1000-2000 objetos.
