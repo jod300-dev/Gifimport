@@ -1,3 +1,6 @@
+# v0.5.21-beta
+- Arreglado el error de compilacion en Windows de v0.5.20 (`near` es una macro de windows.h).
+
 # v0.5.20-beta (fondo fijo, metodos 7 y 8)
 - **Fondo quieto = una sola capa**: se dibuja una vez, debajo y sin moverse; los objetos de cada frame van a lo que cambia (ajuste "fixed-background").
 - Cada objeto colocado se **reajusta** contando solo lo que se ve de el (engine/refine.hpp).

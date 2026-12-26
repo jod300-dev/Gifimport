@@ -23,17 +23,17 @@ constexpr int kPasses = 2, kIters = 24;
 inline Image modeImage(const std::vector<Image>& s) {
     Image m = s[0];
     const int n = int(s.size());
-    auto near = [](const uint8_t* a, const uint8_t* b) { return std::abs(a[0] - b[0]) <= 14 && std::abs(a[1] - b[1]) <= 14 && std::abs(a[2] - b[2]) <= 14; };
+    auto parecido = [](const uint8_t* a, const uint8_t* b) { return std::abs(a[0] - b[0]) <= 14 && std::abs(a[1] - b[1]) <= 14 && std::abs(a[2] - b[2]) <= 14; };
     for (size_t p = 0; p < m.rgba.size(); p += 4) {
         int best = 0, bc = -1;
         for (int a = 0; a < n && bc <= n / 2; ++a) {
             int c = 0;
-            for (int b = 0; b < n; ++b) c += near(&s[size_t(a)].rgba[p], &s[size_t(b)].rgba[p]);
+            for (int b = 0; b < n; ++b) c += parecido(&s[size_t(a)].rgba[p], &s[size_t(b)].rgba[p]);
             if (c > bc) { bc = c; best = a; }
         }
         int sum[3] = {0, 0, 0}, c = 0;
         for (int b = 0; b < n; ++b)
-            if (near(&s[size_t(best)].rgba[p], &s[size_t(b)].rgba[p])) { for (int k = 0; k < 3; ++k) sum[k] += s[size_t(b)].rgba[p + size_t(k)]; ++c; }
+            if (parecido(&s[size_t(best)].rgba[p], &s[size_t(b)].rgba[p])) { for (int k = 0; k < 3; ++k) sum[k] += s[size_t(b)].rgba[p + size_t(k)]; ++c; }
         for (int k = 0; k < 3; ++k) m.rgba[p + size_t(k)] = uint8_t((sum[k] + c / 2) / c);
         m.rgba[p + 3] = 255;
     }
