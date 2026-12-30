@@ -12,6 +12,28 @@ Basado en el motor del *Image Exporter*. Convierte un GIF animado en objetos de 
 
 Mas 2 Spawn de posicion en x = -30 (lanzan `L` e `I`). Total: **4N + 2 triggers** y **2N + 2 grupos**. Los grupos se asignan por encima del mas alto que use el nivel.
 
+## Metodos 7 y 8 con fondo fijo (v0.5.22): sin ruido, sin hervor y mas nitidos en el mismo tiempo
+Con los ajustes por defecto ("Sin hervor" + "Fondo fijo"), si el fondo del GIF no se mueve:
+
+| Capa | Contenido |
+|---|---|
+| `fija` | fondo quieto (moda temporal de los frames), trazado **una sola vez** con 2 x objetos de un frame, siempre visible, debajo de todo |
+| `G_i` | por frame: **solo lo que cambia** respecto al fondo; lo que coincide ni se toca (identico en todos los frames = no hierve) |
+
+* **GIF con grano o tramado** (video convertido, gif-makers online): el mod mide el ruido una vez por GIF (`stable78.hpp::analyzeNoise`) y
+  deja de contar el grano como "cambio": ventana 7x7, tolerancia proporcional al grano de cada zona, motas aisladas descartadas. El fondo
+  se promedia en el tiempo y se limpia con un filtro bilateral solo si hace falta (`denoise.hpp`). Resultado: el frame quieto se queda
+  **sin objetos** (hervor 0) en vez de perseguir el ruido frame a frame.
+* **Salida anticipada** (`Geo::setEarlyExit`): cuando lo que queda por corregir ya es despreciable, la busqueda termina. En dibujos planos
+  y GIFs con poco movimiento recorta el tiempo de calculo a la mitad o menos; en el resto no cambia nada (y los "retoques" de menos de
+  1 nivel, que solo hacian ruido en el simulador de GD, ya no se colocan).
+* **Sin huecos**: `capLayers` solo quita una forma de la que ningun pixel depende (antes borraba todas las de z > 64 y abria agujeros
+  en el contorno), y las formas de la busqueda ya no sobresalen del lienzo (antes `confineShapes` las encogia y dejaba pixeles al aire).
+* **Metodo 8 vuelve a ser hibrido**: primero prueba una base de bloques BSP; si ya es casi perfecta (colores planos, logos) la usa tal cual
+  y se salta la busqueda (en un dibujo plano tarda ~3x menos). El 7 es solo rectangulos girados. En contenido con textura dan lo mismo.
+* Banco: `tests/bench78.cpp` (PSNR, hervor = cuanto cambia el render donde el GIF no cambia, tiempo), `tests/gen_bench_gifs.py` (GIFs
+  sinteticos con referencia limpia: grano, tramado, dibujo plano, foto, panoramica).
+
 ## Metodo 18: Capas (fondo + rests + parches)
 Reproduce el mecanismo del mod *GIF to GD*: en vez de dibujar cada frame entero, la animacion se descompone en capas que casi no cambian.
 

@@ -13,6 +13,7 @@
 #include <atomic>
 #include <thread>
 #include "engine.hpp"
+#include "denoise.hpp"
 
 namespace gdx {
 namespace stab {
@@ -48,28 +49,136 @@ inline Image denoise(const Image& in) {
     return out;
 }
 
-// 1 = el pixel es distinto entre a y b (media 3x3 de la diferencia, mas un margen de 1 px).
-inline std::vector<uint8_t> changedMask(const Image& a, const Image& b) {
+// ---- ruido temporal y deteccion de cambios ---------------------------------------------------------------------
+// Un GIF con grano (video convertido, "gif-makers" online) cambia en cada frame sin que nada se mueva. Si eso se traza, hierve.
+// El ruido se mide una vez por GIF y de el salen la tolerancia y el tamano de ventana con los que un pixel cuenta como "distinto".
+struct NoiseCfg {
+    double sigma = 0;        // ruido temporal estimado (niveles de luminancia); 0 = limpio -> comportamiento de siempre
+    int tol = kTol;          // diferencia (suavizada en la ventana) a partir de la cual un pixel "es distinto"
+    int rad = 1;             // radio de la ventana (1 = 3x3; con ruido, mas grande: el grano se promedia y el movimiento no)
+    bool strict = false;     // con ruido, un pixel aislado muy distinto solo cuenta si su entorno tambien se desvia
+    int modeTol = 14;        // tolerancia de la moda temporal (fondo): con ruido se promedian mas frames
+    // Mapa local del grano (promedio 7x7 de la diferencia media de cada pixel con el fondo): donde el grano es mas fuerte la
+    // tolerancia sube en consecuencia. nullptr = tolerancia unica.
+    const std::vector<double>* local = nullptr;
+    std::vector<double> localMap;    // almacen del mapa (para poder apuntar a el)
+};
+// Media (2r+1)x(2r+1) de un canal, con bordes recortados.
+inline std::vector<double> boxMean(const std::vector<int>& d, int W, int H, int rad) {
+    std::vector<int64_t> sat(size_t(W + 1) * (H + 1), 0);
+    for (int y = 0; y < H; ++y) { int64_t row = 0; for (int x = 0; x < W; ++x) { row += d[size_t(y) * W + x]; sat[size_t(y + 1) * (W + 1) + x + 1] = sat[size_t(y) * (W + 1) + x + 1] + row; } }
+    std::vector<double> out(d.size());
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+        const int x0 = std::max(0, x - rad), x1 = std::min(W - 1, x + rad), y0 = std::max(0, y - rad), y1 = std::min(H - 1, y + rad);
+        const int64_t s = sat[size_t(y1 + 1) * (W + 1) + x1 + 1] - sat[size_t(y0) * (W + 1) + x1 + 1] - sat[size_t(y1 + 1) * (W + 1) + x0] + sat[size_t(y0) * (W + 1) + x0];
+        out[size_t(y) * W + x] = double(s) / double((x1 - x0 + 1) * (y1 - y0 + 1));
+    }
+    return out;
+}
+// 1 = el pixel es distinto entre a y b, ANTES del margen de 1 px (media de la diferencia en la ventana).
+inline std::vector<uint8_t> changedMaskRaw(const Image& a, const Image& b, const NoiseCfg& c) {
     const int W = a.w, H = a.h;
     std::vector<int> d(size_t(W) * H);
     for (int i = 0; i < W * H; ++i) {
         int m = 0;
-        for (int c = 0; c < 4; ++c) m = std::max(m, std::abs(int(a.rgba[size_t(i) * 4 + c]) - int(b.rgba[size_t(i) * 4 + c])));
+        for (int ch = 0; ch < 4; ++ch) m = std::max(m, std::abs(int(a.rgba[size_t(i) * 4 + ch]) - int(b.rgba[size_t(i) * 4 + ch])));
         d[size_t(i)] = m;
     }
-    std::vector<uint8_t> m(d.size(), 0), o(d.size(), 0);
+    const std::vector<double> sm = boxMean(d, W, H, c.rad);
+    std::vector<uint8_t> m(d.size(), 0);
+    for (size_t i = 0; i < m.size(); ++i) {
+        const double tol = c.local ? std::max<double>(c.tol, 1.6 * (*c.local)[i] + 4.0) : c.tol;
+        if (sm[i] > tol) { m[i] = 1; continue; }
+        if (d[i] > 3 * tol) {                                       // detalle fino muy contrastado: cuenta el pixel solo...
+            if (!c.strict) m[i] = 1;                                 // ...como siempre (GIF limpio)
+            else if (sm[i] > 0.75 * tol) m[i] = 1;                   // ...con ruido, solo si su entorno tambien se desvia (un grano aislado no)
+        }
+    }
+    return m;
+}
+// 1 = el pixel es distinto entre a y b (media de la diferencia en la ventana, mas un margen de 1 px).
+// Con ruido: las motas aisladas que pasan la ventana por azar se quitan (componentes de menos de kMinComp pixeles). Lo que se mueve
+// de verdad forma regiones o lineas; un grano que supere la tolerancia, pixeles sueltos.
+constexpr int kMinComp = 5;
+inline void removeSmall(std::vector<uint8_t>& m, int W, int H, int minSize) {
+    std::vector<int32_t> stack; std::vector<int32_t> comp;
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) {
-            int s = 0, n = 0;
-            for (int j = std::max(0, y - 1); j <= std::min(H - 1, y + 1); ++j)
-                for (int i = std::max(0, x - 1); i <= std::min(W - 1, x + 1); ++i) { s += d[size_t(j) * W + i]; ++n; }
-            m[size_t(y) * W + x] = (s > kTol * n || d[size_t(y) * W + x] > 3 * kTol) ? 1 : 0;
+            const size_t i0 = size_t(y) * W + x;
+            if (m[i0] != 1) continue;
+            m[i0] = 2; stack.clear(); comp.clear(); stack.push_back(int32_t(i0));
+            while (!stack.empty()) {                                  // componente conexa (8 vecinos); 2 = en exploracion
+                const int32_t k = stack.back(); stack.pop_back(); comp.push_back(k);
+                const int cx = k % W, cy = k / W;
+                for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+                    const int nx = cx + dx, ny = cy + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+                    const size_t j = size_t(ny) * W + nx; if (m[j] == 1) { m[j] = 2; stack.push_back(int32_t(j)); }
+                }
+            }
+            if (comp.size() >= size_t(minSize)) for (int32_t k : comp) m[size_t(k)] = 3;   // 3 = se queda
         }
+    for (uint8_t& v : m) v = v == 3 ? 1 : 0;
+}
+inline std::vector<uint8_t> changedMask(const Image& a, const Image& b, const NoiseCfg& c) {
+    const int W = a.w, H = a.h;
+    std::vector<uint8_t> m = changedMaskRaw(a, b, c);
+    if (c.strict) removeSmall(m, W, H, kMinComp);
+    std::vector<uint8_t> o(m.size(), 0);
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x)
             for (int j = std::max(0, y - 1); j <= std::min(H - 1, y + 1); ++j)
                 for (int i = std::max(0, x - 1); i <= std::min(W - 1, x + 1); ++i) o[size_t(y) * W + x] |= m[size_t(j) * W + i];
     return o;
+}
+inline std::vector<uint8_t> changedMask(const Image& a, const Image& b) { return changedMask(a, b, NoiseCfg{}); }
+
+// Mide el ruido temporal del GIF y decide como detectar cambios:
+//   - GIF limpio: los pixeles apenas se separan de su mediana, o el cambio entre un frame y el siguiente es COHERENTE (vecinos que
+//     cambian parecido: es algo que se mueve): tolerancia de siempre, ventana 3x3.
+//   - GIF con grano: los pixeles se separan de su mediana de forma apreciable y, en los que nunca cambian mucho, el cambio entre
+//     frames no tiene estructura (vecinos que cambian cada uno a su manera: grano). Entonces la ventana pasa a 7x7, la tolerancia
+//     sube con el nivel de grano (y con el de cada zona, ver NoiseCfg::local) y las motas aisladas se descartan: el grano no cuenta
+//     como cambio y el frame quieto se queda sin objetos (no hierve).
+inline NoiseCfg analyzeNoise(const std::vector<Image>& s) {
+    const size_t m = s.size();
+    if (m < 8) return NoiseCfg{};
+    const int W = s[0].w, H = s[0].h;
+    if (W < 4 || H < 4) return NoiseCfg{};
+    const int sx = W >= 160 ? 2 : 1, sy = H >= 160 ? 2 : 1;              // se mide en 1 de cada 4 pixeles: son estadisticas globales
+    const int qw = (W + sx - 1) / sx, qh = (H + sy - 1) / sy; const size_t N = size_t(qw) * qh;
+    std::vector<float> lum(m * N);
+    for (size_t k = 0; k < m; ++k) for (int y = 0, q = 0; y < H; y += sy) for (int x = 0; x < W; x += sx, ++q) {
+        const uint8_t* p = s[size_t(k)].at(x, y); lum[k * N + size_t(q)] = 0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2];
+    }
+    std::vector<float> v(m), adr; adr.reserve(N);
+    std::vector<uint8_t> calm(N, 0); size_t nCalm = 0;
+    for (size_t i = 0; i < N; ++i) {
+        float mx = 0.f;
+        for (size_t k = 0; k < m; ++k) v[size_t(k)] = lum[k * N + i];
+        std::nth_element(v.begin(), v.begin() + m / 2, v.end()); const float med = v[m / 2];
+        float sum = 0.f;
+        for (size_t k = 0; k < m; ++k) { v[size_t(k)] = std::abs(v[size_t(k)] - med); sum += v[size_t(k)]; mx = std::max(mx, v[size_t(k)]); }
+        adr.push_back(sum / float(m));
+        if (mx < 25.f) { calm[i] = 1; ++nCalm; }                // nunca cambia mucho: si hay movimiento, no lo toca
+    }
+    std::nth_element(adr.begin(), adr.begin() + adr.size() / 2, adr.end());
+    const double w = adr[adr.size() / 2];                          // desviacion tipica de un pixel respecto a su mediana
+    double num = 0, den = 0;                                       // coherencia espacial del cambio entre frames consecutivos
+    if (nCalm * 10 >= N) for (size_t k = 1; k < m; ++k) {
+        const float* a = &lum[(k - 1) * N]; const float* c = &lum[k * N];
+        for (int y = 0; y < qh; ++y) for (int x = 0; x < qw; ++x) {
+            const size_t i = size_t(y) * qw + x; if (!calm[i]) continue;
+            const double e = double(c[i]) - a[i]; den += e * e;
+            if (x + 1 < qw && calm[i + 1]) num += e * (double(c[i + 1]) - a[i + 1]);
+            if (y + 1 < qh && calm[i + qw]) num += e * (double(c[i + qw]) - a[i + qw]);
+        }
+    }
+    const double rho = den > 0.0 ? num / (2.0 * den) : 1.0;       // 0 = grano sin estructura, 1 = cambio coherente
+    if (w < 4.0 || rho >= 0.25 || nCalm * 10 < N) return NoiseCfg{};   // limpio, movimiento real, o grano debil (lo suaviza el trazado)
+    NoiseCfg c; c.sigma = w; c.rad = 3; c.strict = true;
+    c.tol = std::max(kTol, int(2.4 * w + 3.0));
+    c.modeTol = std::max(14, int(3.0 * w + 0.5));
+    return c;
 }
 
 // Que forma se ve en cada pixel (orden del vector = orden de dibujo). Mismo criterio de cobertura que refitVisible.
@@ -111,10 +220,10 @@ inline Image medianImage(const std::vector<Image>& s) {
 }
 
 // Calcula el frame `img` sobre la base. Devuelve false si no compensa (casi todo se mueve): entonces se calcula entero.
-inline bool overBase(const Base& B, const Image& img, const Options& o, bool hybrid, bool alpha, Progress* prog, std::vector<Shape>& out) {
+inline bool overBase(const Base& B, const Image& img, const Options& o, bool hybrid, bool alpha, Progress* prog, std::vector<Shape>& out, const NoiseCfg& nc = NoiseCfg{}) {
     const int W = img.w, H = img.h, N = W * H, budget = std::max(1, o.budget);
     if (B.shapes.empty()) return false;
-    const std::vector<uint8_t> ch0 = changedMask(img, B.img);       // distinto de la base
+    const std::vector<uint8_t> ch0 = changedMask(img, B.img, nc);  // distinto de la base
     std::vector<uint8_t> valid(size_t(N), 1);
     if (alpha) for (int i = 0; i < N; ++i) valid[size_t(i)] = img.rgba[size_t(i) * 4 + 3] >= o.alphaThreshold ? 1 : 0;
 
@@ -163,6 +272,7 @@ inline bool overBase(const Base& B, const Image& img, const Options& o, bool hyb
     Geo geo(goal, o.seed);
     geo.setOrient(o.orient);
     geo.setBoost(true, 2.f, 2.f);                  // aqui hay que calcular muchos menos objetos: sobra tiempo
+    geo.setEarlyExit(true);                        // y si sobra presupuesto, no se evalua mas
     geo.setWeights(weight);
     if (alpha) geo.setValid(valid);
     geo.setCanvasImage(canvas, mr, mg, mb);
@@ -286,11 +396,15 @@ inline std::vector<Result> convertStable(const std::vector<Image>& frames, const
 
     int W = 0, H = 0;
     { Image probe; probe.w = cw; probe.h = ch; geoRasterSize(probe, o, true, W, H); }
-    auto prepare = [&](int k) {
+    auto prepareRaw = [&](int k) {
         const Image& src = frames[size_t(idx[size_t(k)])];
         Image crop; crop.w = cw; crop.h = ch; crop.rgba.resize(size_t(cw) * ch * 4);
         for (int y = 0; y < ch; ++y) std::memcpy(crop.at(0, y), src.at(x0, y0 + y), size_t(cw) * 4);
-        Image r = stab::denoise(resizeArea(crop, W, H));
+        return stab::denoise(resizeArea(crop, W, H));
+    };
+    dn::Config cfgD;                                               // ruido espacial (dither / grano): filtro bilateral solo si hace falta
+    auto prepare = [&](int k) {
+        Image r = cfgD.mode ? dn::apply(prepareRaw(k), o.alphaThreshold, cfgD) : prepareRaw(k);
         if (o.grayscale) r = toGrayscale(r);
         return r;
     };
@@ -307,25 +421,34 @@ inline std::vector<Result> convertStable(const std::vector<Image>& frames, const
         }
         r.rasterW = RW; r.rasterH = RH;
         sanitizeResult(r);
-        capLayers(r.shapes);
+        capLayers(r.shapes, 64, r.rasterW, r.rasterH);   // solo quita formas de las que ningun pixel depende (ver capLayers)
     };
     auto psnrOf = [&](const Image& img, const std::vector<Shape>& sh) { return computePsnr(img, renderShapes(sh, W, H), o.alphaThreshold); };
 
     // base: mediana de hasta 25 frames repartidos
     stab::Base B;
     double moving = 0, detailMoving = 0;
+    stab::NoiseCfg nc;                                             // ruido temporal: tolerancia con la que un pixel "es distinto de la base"
     {
         const int m = std::min(n, 25);
+        std::vector<Image> raw;
+        raw.reserve(size_t(m));
+        for (int k = 0; k < m; ++k) raw.push_back(prepareRaw(int(int64_t(k) * n / m)));
+        const Image med = stab::medianImage(raw);
+        nc = stab::analyzeNoise(raw);
+        double frameNoise = 0;                                       // ruido espacial medido en los FRAMES (no en su mediana: si todo
+        for (const Image& r : raw) frameNoise += dn::noiseOf(r, o.alphaThreshold);   // se mueve, la mediana es un calidoscopio)
+        cfgD = dn::choose78(frameNoise / double(m));
         std::vector<Image> sample;
         sample.reserve(size_t(m));
-        for (int k = 0; k < m; ++k) sample.push_back(prepare(int(int64_t(k) * n / m)));
+        for (int k = 0; k < m; ++k) sample.push_back(cfgD.mode ? dn::apply(raw[size_t(k)], o.alphaThreshold, cfgD) : raw[size_t(k)]);
         B.img = stab::medianImage(sample);
-        for (const Image& im : sample) for (uint8_t v : stab::changedMask(im, B.img)) moving += v;
+        for (const Image& im : sample) for (uint8_t v : stab::changedMask(im, B.img, nc)) moving += v;
         moving /= double(sample.size()) * W * H;
         // cuanto del DETALLE (bordes) se mueve: si es casi todo, una base no sirve y no se gasta tiempo en calcularla
         double all = 0, mov = 0;
         for (const Image& im : sample) {
-            const std::vector<uint8_t> ch = stab::changedMask(im, B.img);
+            const std::vector<uint8_t> ch = stab::changedMask(im, B.img, nc);
             for (int y = 0; y + 1 < H; ++y)
                 for (int x = 0; x + 1 < W; ++x) {
                     const uint8_t *p = im.at(x, y), *r = im.at(x + 1, y), *d = im.at(x, y + 1);
@@ -359,7 +482,7 @@ inline std::vector<Result> convertStable(const std::vector<Image>& frames, const
                 const Image img = prepare(i);
                 Result r;
                 r.rasterW = W; r.rasterH = H; r.hadAlpha = alpha;
-                if (!stab::overBase(B, img, o, hybrid, alpha, prog, r.shapes)) r.shapes = convertCore(img, method, o, nullptr).shapes;
+                if (!stab::overBase(B, img, o, hybrid, alpha, prog, r.shapes, nc)) r.shapes = convertCore(img, method, o, nullptr).shapes;
                 r.psnr = psnrOf(img, r.shapes);
                 finish(r);
                 out[size_t(i)] = std::move(r);

@@ -229,7 +229,7 @@ inline std::vector<Result> convertFrames(const GifData& g, const GifPlan& plan, 
     const int n = plan.count();
     if (opt.stable78 && (method == Method::Geometrize || method == Method::Hybrid)) {
         if (opt.fixedBackground) {
-            std::vector<Result> bgs = convertStatic(g.frames, plan.idx, opt, prog, threads);
+            std::vector<Result> bgs = convertStatic(g.frames, plan.idx, method, opt, prog, threads);
             if (!bgs.empty()) return bgs;                 // fondo quieto: capa fija + frames
         }
         std::vector<Result> st = convertStable(g.frames, plan.idx, method, opt, prog, threads);

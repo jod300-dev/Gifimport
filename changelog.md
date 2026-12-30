@@ -1,3 +1,22 @@
+# v0.5.22-beta (metodos 7 y 8: calidad, ruido y hervor, mismo tiempo)
+- **Sin huecos**: `capLayers` borraba todas las formas de z > 64 aunque fueran la unica cobertura de un pixel (dibujo plano a 2000 objetos:
+  48,7 dB y pixeles sin cubrir en el contorno). Ahora solo quita las de las que ningun pixel depende. Ademas las formas de la busqueda no
+  sobresalen del lienzo (tolerancia 0,1 como en refine.hpp): `confineShapes` ya no tiene que encogerlas y dejar el borde al aire.
+- **GIF con grano o tramado sin hervor**: se mide el ruido temporal una vez por GIF (`stab::analyzeNoise`: desviacion tipica respecto a la
+  mediana + coherencia espacial del cambio entre frames) y, si hay grano, el pixel cuenta como "distinto del fondo" solo si el cambio tiene
+  estructura (ventana 7x7, tolerancia segun el grano de cada zona, motas aisladas fuera). El fondo se promedia con tolerancia segun el grano y
+  se limpia con el filtro bilateral adaptativo (`denoise.hpp`, compartido con los metodos 18+). Prueba con un GIF quieta + grano: hervor 6,14 -> 0,00,
+  PSNR contra la imagen limpia +4,2 dB, tiempo -67 %. Con grano + movimiento: hervor 5,40 -> 0,06.
+- **Salida anticipada** en `Geo::run` (metodos 7/8): si el error que queda es despreciable, o llevan muchas iteraciones sin colocar nada util,
+  termina. Dibujo plano a 2000: 1827 ms -> 660 ms y 99 dB; GIF de 60 frames de colores planos: 10474 ms -> 1673 ms y 99 dB (antes 74 dB).
+- En escenas y fotos con movimiento el tiempo queda igual (+1-3 %) y el PSNR sube entre +0,05 y +0,15 dB; en el GIF de 32 frames donde todo
+  cambia (rich.gif), +0,7 / +2,3 dB en el mismo tiempo (los "retoques" de menos de 1 nivel ya no desplazan a los objetos utiles).
+- **Metodo 8 vuelve a diferenciarse del 7 con fondo fijo**: primero prueba la base BSP; si ya es casi perfecta (>= 45 dB) la usa y se salta la
+  busqueda (dibujo plano: 3x mas rapido; en el simulador de GD +8 dB con test.gif porque los bloques alineados se dibujan exactos).
+- Banco nuevo `tests/bench78.cpp` + `tests/gen_bench_gifs.py`. `tests/sanity_test.cpp` actualizado: solo exige que `capLayers` no tenga nada
+  que quitar (por encima de 64 solo queda lo que cubre pixeles que nadie mas cubre).
+- NO compilado con el SDK de Geode ni probado en GD.
+
 # v0.5.21-beta
 - Arreglado el error de compilacion en Windows de v0.5.20 (`near` es una macro de windows.h).
 

@@ -118,7 +118,11 @@ int main(int argc, char** argv) {
                 double worst = 0; for (auto& s : r.shapes) worst = std::max(worst, shapeOverhang(s, r.rasterW, r.rasterH));
                 if (worst > 0.2) fail("metodo " + std::to_string(m + 1) + ": forma fuera del lienzo por " + std::to_string(worst) + " px");
                 int mz = 0; for (auto& s : r.shapes) mz = std::max<int>(mz, s.z);
-                if (!r.mono && mz > 64) fail("metodo " + std::to_string(m + 1) + ": z-order disperso (max " + std::to_string(mz) + ")");
+                if (!r.mono && mz > 64) {          // por encima de 64 solo puede quedar lo que cubre pixeles que nadie mas cubre (capLayers)
+                    std::vector<Shape> copy = r.shapes;
+                    if (capLayers(copy, 64, r.rasterW, r.rasterH) != 0) fail("metodo " + std::to_string(m + 1) + ": z-order disperso (max " + std::to_string(mz) + ")");
+                    if (copy.size() != r.shapes.size()) fail("metodo " + std::to_string(m + 1) + ": z-order disperso (max " + std::to_string(mz) + ")");
+                }
                 if (i == 0 && !r.mono) { long ties = tiedOverlaps(r.shapes); if (ties) fail("metodo " + std::to_string(m + 1) + ": " + std::to_string(ties) + " pares solapados con el mismo z"); }
             }
             // cadena exportada (HSV): dentro del rectangulo de la imagen

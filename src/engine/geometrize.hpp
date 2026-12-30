@@ -46,6 +46,12 @@ public:
     // Busqueda afinada (metodos 7 y 8): el doble de candidatos en el mismo tiempo (preseleccion saltando filas) y ajuste moviendo
     // un borde cada vez, que converge mucho mejor. Desactivada, run() busca como siempre (metodos 18-29).
     void setBoost(bool on, float mMul = 2.f, float kMul = 1.5f) { boost = on; mulM = mMul; mulK = kMul; }
+    // Salida anticipada (metodos 7/8): si el error que queda ya es despreciable, o llevan muchas iteraciones seguidas sin colocar nada util, run() termina.
+    // En un GIF con poco movimiento el presupuesto por frame sobra: sin esto se evaluan cientos de candidatos imposibles (tiempo tirado) y los
+    // "retoques" de menos de 1 nivel se apilan en 70+ capas (los borraba capLayers y abrian huecos). Ganancia minima = kMinGainPerPx niveles^2 por pixel.
+    void setEarlyExit(bool on, double minGainPerPx = 0.35) { earlyExit = on; minGainPerPx = minGainPerPx; }
+    // Error relativo que queda (fraccion del inicial) a partir del cual la imagen se da por terminada.
+    static constexpr double kDoneRelErr = 2e-5;
     void setWeights(const std::vector<uint8_t>& w) {
         for (int i = 0; i < W * H; ++i) { const int k = std::clamp<int>(w[size_t(i)], 1, 8); px[i].w = k; px[i].r = px[i].r0 * k; px[i].g = px[i].g0 * k; px[i].b = px[i].b0 * k; px[i].tt = (px[i].r0 * px[i].r0 + px[i].g0 * px[i].g0 + px[i].b0 * px[i].b0) * k; }
         rebuildStatic();
@@ -85,10 +91,19 @@ public:
         const int K = int(kK[std::clamp(quality, 0, 5)] * (boost ? mulK : 1.f));    // pasos de escalada por forma
         std::vector<double> prefix(tileErr.size() + 1, 0.0);
         dirty = 0;
+        double e0 = -1.0; int fails = 0; const int failMax = std::max(24, count / 6);
         for (int i = 0; i < count; ++i) {
             if ((i & 63) == 0) {
                 report(prog, progBase + progSpan * float(i) / std::max(1, count));
                 if (isCancelled(prog)) break;
+            }
+            if (earlyExit) {
+                if ((i & 7) == 0) {                    // error total que queda (8 veces menos frecuente que el bucle)
+                    double e = 0.0; for (double v : tileErr) e += v;
+                    if (e0 < 0.0) e0 = std::max(e, 1.0);
+                    if (i > 0 && e < kDoneRelErr * e0) break;
+                }
+                if (fails >= failMax) break;
             }
             // distribución de probabilidad por tiles (más error => más probable)
             for (size_t t = dirty; t < tileErr.size(); ++t) prefix[t + 1] = prefix[t] + tileErr[t] + 1e-3;
@@ -114,7 +129,9 @@ public:
                 Ev e = eval(c);
                 if (e.gain > bestEv.gain) { bestEv = e; best = c; }
             }
-            if (bestEv.gain <= 0) continue;                                 // no mejora: no gastar objeto
+            if (bestEv.gain <= 0) { ++fails; continue; }                 // no mejora: no gastar objeto
+            if (earlyExit && bestEv.n > 0 && bestEv.gain < minGainPerPx * double(bestEv.n)) { ++fails; continue; }   // mejora invisible (<1 nivel)
+            fails = 0;
             uint8_t R = uint8_t(std::clamp(bestEv.mr + 0.5, 0.0, 255.0)), G = uint8_t(std::clamp(bestEv.mg + 0.5, 0.0, 255.0)),
                     B = uint8_t(std::clamp(bestEv.mb + 0.5, 0.0, 255.0));
             commit(best, R, G, B);
@@ -131,9 +148,10 @@ private:
     struct Px { int32_t r, g, b, tt, e; int32_t w = 1, r0 = 0, g0 = 0, b0 = 0; };
     struct Acc { int32_t r = 0, g = 0, b = 0, w = 0; int64_t tt = 0, e = 0; };   // suma acumulada de una fila hasta x (exclusive)
     std::vector<Acc> pre;                                                // (W + 1) por fila
-    struct Ev { double gain = -1e300, mr = 0, mg = 0, mb = 0; };
+    struct Ev { double gain = -1e300, mr = 0, mg = 0, mb = 0; int n = 0; };
     int W, H; float L; float sizeK = 0.f; float orientP = 0.f; float start = 0.f;
     bool boost = false; float mulM = 2.f, mulK = 1.5f;
+    bool earlyExit = false; double minGainPerPx = 0.35;
     mutable int stepRows = 0, lastStep = 1;     // preseleccion: se evalua 1 de cada lastStep filas
     size_t dirty = 0;                            // primer tile cuyo error cambio desde el ultimo prefijo
     std::vector<float> tileAng, tileCoh;       // por tile: angulo de la tangente del contorno (grados, 0..180) y coherencia 0..1
@@ -224,10 +242,13 @@ private:
     }
 
     // Una forma girada NUNCA debe sobresalir del lienzo (en GD no se recorta: se veria como una astilla fuera de la imagen).
+    // Tolerancia 0,1 (como en refine.hpp): por debajo de la de confineShapes (0,15), asi el saneado nunca tiene que encoger una
+    // forma de la busqueda. Con 0,25 pasaba: la encogia entera y los pixeles del borde que solo cubria ella quedaban al aire
+    // (huecos de 2-3 px en el contorno; con la salida anticipada ya no hay formas de refuerzo que los tapen por azar).
     bool fits(const Cand& c, const double sn, const double cs) const {
         const double hx = c.w * 0.5, hy = c.h * 0.5;
         const double ex = std::abs(hx * cs) + std::abs(hy * sn), ey = std::abs(hx * sn) + std::abs(hy * cs);
-        return c.cx - ex >= -0.25 && c.cx + ex <= W + 0.25 && c.cy - ey >= -0.25 && c.cy + ey <= H + 0.25;
+        return c.cx - ex >= -0.1 && c.cx + ex <= W + 0.1 && c.cy - ey >= -0.1 && c.cy + ey <= H + 0.1;
     }
     // Las alineadas a ejes (0/90 grados) SI pueden llegar al borde: se recortan al lienzo.
     void clipAxis(Cand& c) const {
@@ -253,6 +274,7 @@ private:
         Ev e;
         if (touchesHole || iw < 1) return e;       // nunca sobre transparente
         const double n = double(iw), sr = double(ir), sg = double(ig), sb = double(ib), inv = 1.0 / n;
+        e.n = int(iw);
         e.mr = sr * inv; e.mg = sg * inv; e.mb = sb * inv;
         e.gain = (double(ie) - (double(itt) - (sr * sr + sg * sg + sb * sb) * inv)) * lastStep;
         return e;
@@ -408,6 +430,7 @@ inline std::vector<Shape> geometrizeShapes(const Image& src, const Options& o, d
     std::vector<Shape> shapes;
     Geo geo(target, o.seed);
     geo.setOrient(o.orient);
+    geo.setEarlyExit(true);                                       // metodos 7/8: no evaluar candidatos cuando ya no queda nada util que poner
     if (o.deepSearch) geo.setBoost(true, 2.f, 2.f);
     else geo.setBoost(true, o.budget > 1500 ? 2.f : 1.5f);      // con menos objetos hay menos margen de tiempo: 1,5x
     const bool alphaImg = hasTransparency(ras, o.alphaThreshold);

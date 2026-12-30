@@ -5,6 +5,7 @@
 //    frame  = busqueda sobre el fondo ya dibujado; lo que coincide con el queda intacto (identico en todos los frames)
 // ============================================================================
 #pragma once
+#include <cstdio>
 #include <memory>
 #include "stable78.hpp"
 #include "refine.hpp"
@@ -18,12 +19,16 @@ constexpr int kBgMax = 4000;
 constexpr float kFrameMul = 1.25f;      // busqueda inicial por objeto (el resto del tiempo lo usa el reajuste)
 constexpr float kFrameStart = 0.35f;    // el lienzo ya esta casi hecho: no empezar por formas enormes
 constexpr int kPasses = 2, kIters = 24;
+constexpr double kHybridPerfect = 45.0;  // metodo 8, fondo: si la base de bloques (BSP) ya llega a este PSNR, se queda (misma regla que sin fondo fijo)
+constexpr double kHybridFrame = 48.0;    // metodo 8, frame: igual, pero mas exigente (los bloques cambian de forma entre frames: solo si son casi exactos)
+constexpr int kHybridMaxMiss = 3;        // metodo 8: tras tantos frames seguidos sin conseguirlo, se deja de intentar (el GIF no es de colores planos)
 
-// Valor mas repetido (con tolerancia) de cada pixel.
-inline Image modeImage(const std::vector<Image>& s) {
+// Valor mas repetido (con tolerancia) de cada pixel. Con ruido temporal la tolerancia sube (stab::NoiseCfg::modeTol): asi se
+// promedian casi todos los frames quietos y el grano baja en la raiz del numero de frames.
+inline Image modeImage(const std::vector<Image>& s, int tol = 14) {
     Image m = s[0];
     const int n = int(s.size());
-    auto parecido = [](const uint8_t* a, const uint8_t* b) { return std::abs(a[0] - b[0]) <= 14 && std::abs(a[1] - b[1]) <= 14 && std::abs(a[2] - b[2]) <= 14; };
+    auto parecido = [tol](const uint8_t* a, const uint8_t* b) { return std::abs(a[0] - b[0]) <= tol && std::abs(a[1] - b[1]) <= tol && std::abs(a[2] - b[2]) <= tol; };
     for (size_t p = 0; p < m.rgba.size(); p += 4) {
         int best = 0, bc = -1;
         for (int a = 0; a < n && bc <= n / 2; ++a) {
@@ -60,12 +65,18 @@ inline std::vector<Shape> recolor(const std::vector<Shape>& sh, const Image& tg)
     return out;
 }
 
-inline std::vector<Shape> background(const Image& bg, const std::vector<uint8_t>& weight, const Options& o, int count) {
+inline std::vector<Shape> background(const Image& bg, const std::vector<uint8_t>& weight, const Options& o, int count, bool hybrid = false) {
     uint8_t mr, mg, mb;
     const Image tg = compositeOnMean(bg, o.alphaThreshold, mr, mg, mb);
+    if (hybrid) {                                                 // 8: primero la base de bloques con todo el presupuesto; en un dibujo de
+        std::vector<Shape> bsp = treeShapes(bg, count, o.alphaThreshold, true, nullptr);   // colores planos ya es exacta (y cuesta ~2 ms)
+        for (auto& s : bsp) s.z = 0;
+        if (!bsp.empty() && computePsnr(tg, renderShapes(bsp, bg.w, bg.h), o.alphaThreshold) >= kHybridPerfect) return bsp;
+    }
     Geo geo(tg, o.seed);
     geo.setOrient(o.orient);
     geo.setBoost(true, 2.f, 2.f);
+    geo.setEarlyExit(true);                        // dibujo plano: el fondo queda perfecto con menos objetos; el resto del presupuesto no se evalua
     geo.setWeights(weight);
     geo.setCanvasFlat(mr, mg, mb);
     std::vector<Shape> sh = geo.run(std::max(1, count - 1), 1, effectiveQuality(o), nullptr, 0.f, 0.f);
@@ -78,15 +89,38 @@ inline std::vector<Shape> background(const Image& bg, const std::vector<uint8_t>
     return recolor(sh, tg);
 }
 
-inline std::vector<Shape> frame(const Image& img, const Image& bg, const Image& canvas, const Options& o, uint32_t seed) {
+inline std::vector<Shape> frame(const Image& img, const Image& bg, const Image& canvas, const Options& o, uint32_t seed, const stab::NoiseCfg& nc = stab::NoiseCfg{}, bool hybrid = false, bool* usedBlocks = nullptr) {
+    if (usedBlocks) *usedBlocks = false;
     uint8_t mr, mg, mb;
-    Image tg = compositeOnMean(img, o.alphaThreshold, mr, mg, mb);
-    const std::vector<uint8_t> ch = stab::changedMask(img, bg);
+    const std::vector<uint8_t> ch = stab::changedMask(img, bg, nc);
+    size_t changed = 0; for (uint8_t v : ch) changed += v;
+    if (!changed) return {};                                                   // frame identico al fondo: ningun objeto (y no hierve)
+    // Objetivo de lo que cambia: con ruido espacial (dither, grano) se limpia con el filtro bilateral; con un GIF limpio, tal cual.
+    Image clean = img;
+    const dn::Config cf = dn::choose78(dn::noiseOf(img, o.alphaThreshold));
+    if (cf.mode) clean = dn::apply(img, o.alphaThreshold, cf);
+    Image tg = compositeOnMean(clean, o.alphaThreshold, mr, mg, mb);
     for (size_t p = 0; p < ch.size(); ++p)
         if (!ch[p]) std::memcpy(&tg.rgba[p * 4], &canvas.rgba[p * 4], 3);      // coincide con el fondo: error 0, no se toca
+    if (hybrid) {                                                 // 8: bloques BSP solo donde cambia (cuesta unos ms). Si con menos de la
+        Image holes = tg;                                          // mitad del presupuesto ya son casi perfectos (partes moviles de color plano),
+        for (size_t p = 0; p < ch.size(); ++p) holes.rgba[p * 4 + 3] = ch[p] ? 255 : 0;   // se quedan y no hace falta la busqueda
+        std::vector<Shape> blocks = treeShapes(holes, std::max(1, std::max(1, o.budget) / 2), o.alphaThreshold, true, nullptr);
+        if (!blocks.empty()) {
+            Image all = canvas;
+            const Image own = renderShapes(blocks, img.w, img.h);
+            for (size_t p = 0; p < all.rgba.size(); p += 4) if (own.rgba[p + 3]) std::memcpy(&all.rgba[p], &own.rgba[p], 3);
+            if (computePsnr(tg, all, o.alphaThreshold) >= kHybridFrame) {
+                for (size_t k = 0; k < blocks.size(); ++k) blocks[k].z = int16_t(std::min<size_t>(k + 1, 32000));
+                if (usedBlocks) *usedBlocks = true;
+                return blocks;
+            }
+        }
+    }
     Geo geo(tg, o.seed);
     geo.setOrient(o.orient);
     geo.setBoost(true, kFrameMul, kFrameMul);
+    geo.setEarlyExit(true);                        // poco movimiento = el presupuesto por frame sobra: no seguir evaluando
     geo.setStart(kFrameStart);
     geo.setCanvasImage(canvas, mr, mg, mb);
     const int q = effectiveQuality(o), budget = std::max(1, o.budget);
@@ -112,8 +146,9 @@ inline std::vector<Shape> frame(const Image& img, const Image& bg, const Image& 
 } // namespace stat78
 
 // Devuelve un Result por frame (todos con el mismo `fixed`), o vacio si el GIF no tiene fondo quieto.
-inline std::vector<Result> convertStatic(const std::vector<Image>& frames, const std::vector<int>& idx, const Options& opt, Progress* prog, int threads) {
+inline std::vector<Result> convertStatic(const std::vector<Image>& frames, const std::vector<int>& idx, Method method, const Options& opt, Progress* prog, int threads) {
     const int n = int(idx.size());
+    const bool hybrid = method == Method::Hybrid;                  // 8: base BSP donde ya es casi perfecta; 7: solo rectangulos girados
     if (n < 3 || opt.budget < 200) return {};
     const Image& first = frames[size_t(idx[0])];
     for (int f : idx)
@@ -130,27 +165,54 @@ inline std::vector<Result> convertStatic(const std::vector<Image>& frames, const
     std::vector<Image> sample;
     const int m = std::min(n, 25);
     for (int k = 0; k < m; ++k) sample.push_back(img[size_t(int64_t(k) * n / m)]);
-    const Image bg = stat78::modeImage(sample);
+    // ruido temporal: de el sale la tolerancia con la que un pixel cuenta como "distinto del fondo" (ver stab::analyzeNoise)
+    stab::NoiseCfg nc = stab::analyzeNoise(sample);
+    if (!nc.strict) {                                              // sin grano: si con la tolerancia de siempre ya no es quieto, no hace falta
+        std::vector<Image> sub;                                    // la moda temporal (prueba barata: 8 frames frente a su mediana)
+        for (int k = 0; k < 8; ++k) sub.push_back(sample[size_t(int64_t(k) * m / 8)]);
+        const Image med = stab::medianImage(sub);
+        double same0 = 0;
+        for (const Image& s : sub) for (uint8_t v : stab::changedMask(s, med)) same0 += !v;
+        if (same0 / (double(sub.size()) * W * H) < stat78::kMinStatic - 0.05) return {};
+    }
+    Image bg = stat78::modeImage(sample, nc.modeTol);
+    {   // ruido espacial del fondo (tramado que no cambia: la moda temporal no lo quita): filtro bilateral solo si hace falta
+        const dn::Config cb = dn::choose78(dn::noiseOf(bg, o.alphaThreshold));
+        if (cb.mode) bg = dn::apply(bg, o.alphaThreshold, cb);
+    }
     std::vector<int> seen(size_t(W) * H, 0);
     double same = 0;
+    std::vector<int> acc(size_t(W) * H, 0);                        // diferencia media de cada pixel con el fondo -> mapa local del grano
     for (const Image& s : sample) {
-        const std::vector<uint8_t> ch = stab::changedMask(s, bg);
+        if (nc.strict) for (size_t p = 0; p < acc.size(); ++p) {
+            int m = 0;
+            for (int k = 0; k < 3; ++k) m = std::max(m, std::abs(int(s.rgba[p * 4 + k]) - int(bg.rgba[p * 4 + k])));
+            acc[p] += m;
+        }
+        const std::vector<uint8_t> ch = stab::changedMask(s, bg, nc);
         for (size_t p = 0; p < ch.size(); ++p) { seen[p] += !ch[p]; same += !ch[p]; }
     }
     if (same / (double(m) * W * H) < stat78::kMinStatic) return {};
+    if (nc.strict) {                                              // donde el grano es mas fuerte, la tolerancia sube (ver stab::NoiseCfg::local)
+        std::vector<int> mean(acc.size());
+        for (size_t p = 0; p < acc.size(); ++p) mean[p] = (acc[p] + m / 2) / m;
+        nc.localMap = stab::boxMean(mean, W, H, 3);
+        for (double& v : nc.localMap) v = std::max(0.0, v - 3.0);   // los primeros niveles son cuantizacion, no grano
+        nc.local = &nc.localMap;
+    }
     std::vector<uint8_t> weight(size_t(W) * H, 0);
     for (size_t p = 0; p < weight.size(); ++p) weight[p] = seen[p] == 0 ? 0 : uint8_t(1 + std::min(7, seen[p] * 8 / m));
     int bgCount = std::min(stat78::kBgMax, o.budget * stat78::kBgFactor);
     if (o.fixedMax >= 0) bgCount = std::min(bgCount, o.fixedMax);      // respeta el maximo total de objetos del usuario
     if (bgCount < 200) return {};
-    std::vector<Shape> fixed = stat78::background(bg, weight, o, bgCount);
+    std::vector<Shape> fixed = stat78::background(bg, weight, o, bgCount, hybrid);
     for (size_t k = 0; k < fixed.size(); ++k) fixed[k].z = int16_t(std::min<size_t>(k, 32000));
     const Image canvas = renderShapes(fixed, W, H);
 
     auto finish = [&](Result& r) {
         r.rasterW = W; r.rasterH = H; r.aspect = float(first.w) / float(first.h);
         sanitizeResult(r);
-        capLayers(r.shapes);
+        capLayers(r.shapes, 64, W, H);             // solo quita formas de las que ningun pixel depende (ver capLayers)
     };
     Result under;
     under.shapes = std::move(fixed);
@@ -159,7 +221,7 @@ inline std::vector<Result> convertStatic(const std::vector<Image>& frames, const
     report(prog, 1.f / float(n + 1));
 
     std::vector<Result> out(static_cast<size_t>(n));
-    std::atomic<int> next{0}, done{1};
+    std::atomic<int> next{0}, done{1}, bspMiss{0};
     threads = std::clamp(threads, 1, n);
     auto worker = [&]() {
         for (;;) {
@@ -168,7 +230,10 @@ inline std::vector<Result> convertStatic(const std::vector<Image>& frames, const
             if (i >= n) return;
             try {
                 Result r;
-                r.shapes = stat78::frame(img[size_t(i)], bg, canvas, o, o.seed + uint32_t(i));
+                bool usedBlocks = false;
+                const bool tryBlocks = hybrid && bspMiss.load() < stat78::kHybridMaxMiss;   // 8: si nunca sale, no se sigue intentando
+                r.shapes = stat78::frame(img[size_t(i)], bg, canvas, o, o.seed + uint32_t(i), nc, tryBlocks, &usedBlocks);
+                if (tryBlocks) bspMiss.store(usedBlocks ? 0 : bspMiss.load() + 1);
                 finish(r);
                 r.fixed = shared;
                 std::vector<Shape> all = *shared;
