@@ -5,7 +5,6 @@
 //    frame  = busqueda sobre el fondo ya dibujado; lo que coincide con el queda intacto (identico en todos los frames)
 // ============================================================================
 #pragma once
-#include <cstdio>
 #include <memory>
 #include "stable78.hpp"
 #include "refine.hpp"

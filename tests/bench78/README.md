@@ -1,9 +1,10 @@
-# Banco de los metodos 7 y 8 (v0.5.22)
+# Banco de los metodos 7 y 8 (v0.5.23)
 
 Desde la raiz del mod:
 
 ```
 python3 tests/gen_bench_gifs.py /tmp/gifs                       # GIFs sinteticos (necesita Pillow); *_clean.gif = referencia sin ruido
+python3 tests/gen_adversarial.py /tmp/gifs                      # GIF que NO deben filtrarse como ruido (personajes grandes, nieve, lluvia...)
 g++ -O2 -std=c++20 -pthread -Iinclude -Isrc/engine tests/bench78.cpp -o /tmp/bench78
 BIN=/tmp/bench78 GIFS=/tmp/gifs bash tests/bench78/run_bench.sh /tmp/antes.txt    # con el motor antiguo (otro binario compilado desde v0.5.21)
 BIN=/tmp/bench78 GIFS=/tmp/gifs bash tests/bench78/run_bench.sh /tmp/despues.txt

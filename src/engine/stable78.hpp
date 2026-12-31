@@ -132,39 +132,56 @@ inline std::vector<uint8_t> changedMask(const Image& a, const Image& b, const No
 }
 inline std::vector<uint8_t> changedMask(const Image& a, const Image& b) { return changedMask(a, b, NoiseCfg{}); }
 
-// Mide el ruido temporal del GIF y decide como detectar cambios:
-//   - GIF limpio: los pixeles apenas se separan de su mediana, o el cambio entre un frame y el siguiente es COHERENTE (vecinos que
-//     cambian parecido: es algo que se mueve): tolerancia de siempre, ventana 3x3.
-//   - GIF con grano: los pixeles se separan de su mediana de forma apreciable y, en los que nunca cambian mucho, el cambio entre
-//     frames no tiene estructura (vecinos que cambian cada uno a su manera: grano). Entonces la ventana pasa a 7x7, la tolerancia
-//     sube con el nivel de grano (y con el de cada zona, ver NoiseCfg::local) y las motas aisladas se descartan: el grano no cuenta
-//     como cambio y el frame quieto se queda sin objetos (no hierve).
+// Mide el ruido temporal del GIF y decide como detectar cambios. Todo se mide en los pixeles QUIETOS (los que nunca se desvian
+// mucho de su mediana: si hay movimiento, esos no son), porque en los que se mueven cualquier estadistica es movimiento, no ruido.
+//   - GIF limpio: los pixeles quietos apenas cambian entre frames (fondo estatico) o cambian de forma COHERENTE (vecinos que cambian
+//     parecido): tolerancia de siempre, ventana 3x3.
+//   - GIF con grano: los pixeles quietos se desvian de su mediana frame a frame, ese cambio es apreciable y NO tiene estructura
+//     (cada vecino cambia a su manera). Entonces la ventana pasa a 7x7, la tolerancia sube hasta donde llega el grano promediado
+//     (y el de cada zona, ver NoiseCfg::local) y las motas aisladas se descartan: el grano no cuenta como cambio y el frame quieto
+//     se queda sin objetos (no hierve).
+// Ojo: un GIF de personajes grandes saltando sobre un fondo limpio desvia MUCHO en la mitad de los pixeles y no tiene grano; por eso
+// el nivel se mide solo en los quietos, y hace falta que ademas cambien de verdad entre frames.
 inline NoiseCfg analyzeNoise(const std::vector<Image>& s) {
     const size_t m = s.size();
     if (m < 8) return NoiseCfg{};
     const int W = s[0].w, H = s[0].h;
-    if (W < 4 || H < 4) return NoiseCfg{};
-    const int sx = W >= 160 ? 2 : 1, sy = H >= 160 ? 2 : 1;              // se mide en 1 de cada 4 pixeles: son estadisticas globales
+    if (W < 8 || H < 8) return NoiseCfg{};
+    const int sx = W >= 320 ? 4 : W >= 160 ? 2 : 1, sy = H >= 320 ? 4 : H >= 160 ? 2 : 1;   // muestreo (estadisticas globales)
     const int qw = (W + sx - 1) / sx, qh = (H + sy - 1) / sy; const size_t N = size_t(qw) * qh;
-    std::vector<float> lum(m * N);
+    std::vector<float> lum(m * N), dev(m * N, 0.f);                      // luminancia por frame, y desviacion (canal maximo) de cada muestra por pixel
     for (size_t k = 0; k < m; ++k) for (int y = 0, q = 0; y < H; y += sy) for (int x = 0; x < W; x += sx, ++q) {
         const uint8_t* p = s[size_t(k)].at(x, y); lum[k * N + size_t(q)] = 0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2];
     }
-    std::vector<float> v(m), adr; adr.reserve(N);
+    std::vector<float> v(m);
     std::vector<uint8_t> calm(N, 0); size_t nCalm = 0;
     for (size_t i = 0; i < N; ++i) {
-        float mx = 0.f;
+        const size_t base = (size_t(i / qw) * sy * W + size_t(i % qw) * sx) * 4;
         for (size_t k = 0; k < m; ++k) v[size_t(k)] = lum[k * N + i];
         std::nth_element(v.begin(), v.begin() + m / 2, v.end()); const float med = v[m / 2];
-        float sum = 0.f;
-        for (size_t k = 0; k < m; ++k) { v[size_t(k)] = std::abs(v[size_t(k)] - med); sum += v[size_t(k)]; mx = std::max(mx, v[size_t(k)]); }
-        adr.push_back(sum / float(m));
-        if (mx < 25.f) { calm[i] = 1; ++nCalm; }                // nunca cambia mucho: si hay movimiento, no lo toca
+        float mxl = 0.f;
+        for (size_t k = 0; k < m; ++k) { lum[k * N + i] -= med; const float d = std::abs(lum[k * N + i]); if (d > mxl) mxl = d; }   // desviacion firmada de la luminancia (para la coherencia)
+        const size_t k0 = i * m;
+        if (mxl < 25.f) {                                               // pixel quieto: sus muestras nunca se alejan mucho de la mediana
+            for (int c = 0; c < 3; ++c) {                               // mediana por canal -> desviacion del canal maximo (lo que mira la mascara)
+                for (size_t k = 0; k < m; ++k) v[size_t(k)] = float(s[size_t(k)].rgba[base + size_t(c)]);
+                std::nth_element(v.begin(), v.begin() + m / 2, v.end()); const float mc = v[m / 2];
+                for (size_t k = 0; k < m; ++k) { const float d = std::abs(v[size_t(k)] - mc); float& dmax = dev[k0 + k]; if (d > dmax) dmax = d; }
+            }
+            calm[i] = 1; ++nCalm;
+            std::nth_element(dev.begin() + k0, dev.begin() + k0 + m / 2, dev.begin() + k0 + m);   // (ordenado solo para la mediana por pixel)
+        }
     }
-    std::nth_element(adr.begin(), adr.begin() + adr.size() / 2, adr.end());
-    const double w = adr[adr.size() / 2];                          // desviacion tipica de un pixel respecto a su mediana
-    double num = 0, den = 0;                                       // coherencia espacial del cambio entre frames consecutivos
-    if (nCalm * 10 >= N) for (size_t k = 1; k < m; ++k) {
+    if (nCalm * 20 < N || nCalm < 400) return NoiseCfg{};               // casi todo se mueve: no hay donde medir el grano
+    // desviacion tipica de UN pixel quieto a lo largo del GIF: con grano todos se desvian en todos los frames; con nieve, lluvia o
+    // confeti un pixel es fondo casi siempre y particion de vez en cuando (mediana ~0) -> eso es movimiento, no ruido: no se filtra
+    std::vector<float> mads; mads.reserve(nCalm);
+    for (size_t i = 0; i < N; ++i) if (calm[i]) mads.push_back(dev[i * m + m / 2]);
+    std::nth_element(mads.begin(), mads.begin() + mads.size() / 2, mads.end());
+    const double mad = mads[mads.size() / 2];
+    // coherencia espacial del cambio entre frames consecutivos (solo pixeles quietos)
+    double num = 0, den = 0;
+    for (size_t k = 1; k < m; ++k) {
         const float* a = &lum[(k - 1) * N]; const float* c = &lum[k * N];
         for (int y = 0; y < qh; ++y) for (int x = 0; x < qw; ++x) {
             const size_t i = size_t(y) * qw + x; if (!calm[i]) continue;
@@ -173,11 +190,35 @@ inline NoiseCfg analyzeNoise(const std::vector<Image>& s) {
             if (y + 1 < qh && calm[i + qw]) num += e * (double(c[i + qw]) - a[i + qw]);
         }
     }
-    const double rho = den > 0.0 ? num / (2.0 * den) : 1.0;       // 0 = grano sin estructura, 1 = cambio coherente
-    if (w < 4.0 || rho >= 0.25 || nCalm * 10 < N) return NoiseCfg{};   // limpio, movimiento real, o grano debil (lo suaviza el trazado)
-    NoiseCfg c; c.sigma = w; c.rad = 3; c.strict = true;
-    c.tol = std::max(kTol, int(2.4 * w + 3.0));
-    c.modeTol = std::max(14, int(3.0 * w + 0.5));
+    const double rho = den > 0.0 ? num / (2.0 * den) : 1.0;            // 0 = grano sin estructura, 1 = cambio coherente
+    const double rms = std::sqrt(den / (double(m - 1) * double(nCalm)));   // cuanto cambian de verdad los pixeles quietos entre frames
+    // nivel del grano promediado en ventana (~15-20 px, como la mascara de 7x7 sobre la diferencia con el fondo): percentil 90
+    const int rad = sx >= 4 ? 2 : 3;
+    std::vector<float> win; win.reserve(N * m / 8);
+    std::vector<double> sat(size_t(qw + 1) * (qh + 1));
+    std::vector<int> csat(size_t(qw + 1) * (qh + 1), 0);
+    for (int y = 0; y < qh; ++y) { int row = 0; for (int x = 0; x < qw; ++x) { row += calm[size_t(y) * qw + x]; csat[size_t(y + 1) * (qw + 1) + x + 1] = csat[size_t(y) * (qw + 1) + x + 1] + row; } }
+    double g = 0.0;
+    for (size_t k = 0; k < m; ++k) {
+        for (int y = 0; y < qh; ++y) { double row = 0; for (int x = 0; x < qw; ++x) { const size_t i = size_t(y) * qw + x; row += calm[i] ? dev[i * m + k] : 0.0; sat[size_t(y + 1) * (qw + 1) + x + 1] = sat[size_t(y) * (qw + 1) + x + 1] + row; } }
+        for (int y = 0; y < qh; ++y) for (int x = 0; x < qw; ++x) {
+            const size_t i = size_t(y) * qw + x; if (!calm[i] || ((x ^ y) & 1)) continue;
+            const int x0 = std::max(0, x - rad), x1 = std::min(qw - 1, x + rad), y0 = std::max(0, y - rad), y1 = std::min(qh - 1, y + rad);
+            const int cnt = csat[size_t(y1 + 1) * (qw + 1) + x1 + 1] - csat[size_t(y0) * (qw + 1) + x1 + 1] - csat[size_t(y1 + 1) * (qw + 1) + x0] + csat[size_t(y0) * (qw + 1) + x0];
+            if (cnt < 8) continue;
+            const double sum = sat[size_t(y1 + 1) * (qw + 1) + x1 + 1] - sat[size_t(y0) * (qw + 1) + x1 + 1] - sat[size_t(y1 + 1) * (qw + 1) + x0] + sat[size_t(y0) * (qw + 1) + x0];
+            win.push_back(float(sum / cnt));
+        }
+    }
+    if (win.size() >= 64) {
+        const size_t k90 = win.size() * 9 / 10;
+        std::nth_element(win.begin(), win.begin() + k90, win.end());
+        g = win[k90];
+    }
+    if (rms < 3.0 || mad < 3.0 || rho >= 0.25 || g < 6.0) return NoiseCfg{};   // fondo limpio, particulas, cambio coherente o grano debil: nada que filtrar
+    NoiseCfg c; c.sigma = g; c.rad = g >= 10.0 ? 3 : 2; c.strict = true;   // grano fuerte: ventana 7x7; moderado: 5x5
+    c.tol = std::max(kTol, int(1.3 * g - 1.0));
+    c.modeTol = std::max(14, int(1.25 * g + 0.5));
     return c;
 }
 

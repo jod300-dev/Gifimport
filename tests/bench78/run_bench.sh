@@ -17,7 +17,8 @@ run() { # gif clean
   done; done
 }
 { for n in scene photo dither noise noisemove pan flat; do run "$GIFS/synth_$n.gif" "$GIFS/synth_${n}_clean.gif"; done
-for n in test rich long corpus_base; do run "$TESTS/$n.gif"; done; } >> "$OUT"
+for n in test rich long corpus_base; do run "$TESTS/$n.gif"; done
+[ -f "$GIFS/tumblr.gif" ] && run "$GIFS/tumblr.gif"; } >> "$OUT"
 # tabla resumida
 awk -F'\t' '{
   g=$1; sub(/.*\//,"",g); m=$2; split($3,b,"="); split($9,p,"="); split($11,s,"="); split($12,mm,"="); split($15,bo,"="); split($16,bx,"="); split($20,t,"=");

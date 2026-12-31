@@ -12,7 +12,7 @@ Basado en el motor del *Image Exporter*. Convierte un GIF animado en objetos de 
 
 Mas 2 Spawn de posicion en x = -30 (lanzan `L` e `I`). Total: **4N + 2 triggers** y **2N + 2 grupos**. Los grupos se asignan por encima del mas alto que use el nivel.
 
-## Metodos 7 y 8 con fondo fijo (v0.5.22): sin ruido, sin hervor y mas nitidos en el mismo tiempo
+## Metodos 7 y 8 con fondo fijo (v0.5.23): sin ruido, sin hervor y mas nitidos en el mismo tiempo
 Con los ajustes por defecto ("Sin hervor" + "Fondo fijo"), si el fondo del GIF no se mueve:
 
 | Capa | Contenido |
@@ -20,10 +20,13 @@ Con los ajustes por defecto ("Sin hervor" + "Fondo fijo"), si el fondo del GIF n
 | `fija` | fondo quieto (moda temporal de los frames), trazado **una sola vez** con 2 x objetos de un frame, siempre visible, debajo de todo |
 | `G_i` | por frame: **solo lo que cambia** respecto al fondo; lo que coincide ni se toca (identico en todos los frames = no hierve) |
 
-* **GIF con grano o tramado** (video convertido, gif-makers online): el mod mide el ruido una vez por GIF (`stable78.hpp::analyzeNoise`) y
-  deja de contar el grano como "cambio": ventana 7x7, tolerancia proporcional al grano de cada zona, motas aisladas descartadas. El fondo
-  se promedia en el tiempo y se limpia con un filtro bilateral solo si hace falta (`denoise.hpp`). Resultado: el frame quieto se queda
-  **sin objetos** (hervor 0) en vez de perseguir el ruido frame a frame.
+* **GIF con grano o tramado** (video convertido, gif-makers online): el mod mide el ruido una vez por GIF (`stable78.hpp::analyzeNoise`) y,
+  si de verdad hay grano, deja de contar el grano como "cambio": ventana 7x7, tolerancia proporcional al grano de cada zona, motas aisladas
+  descartadas. El fondo se promedia en el tiempo y se limpia con un filtro bilateral solo si hace falta (`denoise.hpp`). Resultado: el frame
+  quieto se queda **sin objetos** (hervor 0) en vez de perseguir el ruido frame a frame.
+  El grano se mide **solo en los pixeles que no se mueven** y ademas tiene que cambiar en cada frame, sin estructura espacial y en todos
+  los pixeles a la vez: un GIF con personajes grandes moviendose sobre un fondo limpio (v0.5.22 lo confundia con grano y salia lavado),
+  o con nieve, lluvia o confeti, NO se filtra y se trata como cualquier GIF limpio.
 * **Salida anticipada** (`Geo::setEarlyExit`): cuando lo que queda por corregir ya es despreciable, la busqueda termina. En dibujos planos
   y GIFs con poco movimiento recorta el tiempo de calculo a la mitad o menos; en el resto no cambia nada (y los "retoques" de menos de
   1 nivel, que solo hacian ruido en el simulador de GD, ya no se colocan).
@@ -32,7 +35,8 @@ Con los ajustes por defecto ("Sin hervor" + "Fondo fijo"), si el fondo del GIF n
 * **Metodo 8 vuelve a ser hibrido**: primero prueba una base de bloques BSP; si ya es casi perfecta (colores planos, logos) la usa tal cual
   y se salta la busqueda (en un dibujo plano tarda ~3x menos). El 7 es solo rectangulos girados. En contenido con textura dan lo mismo.
 * Banco: `tests/bench78.cpp` (PSNR, hervor = cuanto cambia el render donde el GIF no cambia, tiempo), `tests/gen_bench_gifs.py` (GIFs
-  sinteticos con referencia limpia: grano, tramado, dibujo plano, foto, panoramica).
+  sinteticos con referencia limpia: grano, tramado, dibujo plano, foto, panoramica) y `tests/gen_adversarial.py` (GIF que NO deben
+  tomarse por ruidosos: personajes grandes que saltan, flicker de paleta, titileo, nieve, lluvia).
 
 ## Metodo 18: Capas (fondo + rests + parches)
 Reproduce el mecanismo del mod *GIF to GD*: en vez de dibujar cada frame entero, la animacion se descompone en capas que casi no cambian.

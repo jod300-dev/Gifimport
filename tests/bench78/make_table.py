@@ -31,8 +31,9 @@ NAMES = {
     "rich.gif": "rich.gif (todo cambia)",
     "long.gif": "long.gif (60 frames, colores planos)",
     "corpus_base.gif": "corpus_base.gif",
+    "tumblr.gif": "tumblr.gif (real, 800x600: dos personajes saltan)",
 }
-ORDER = ["synth_flat.gif", "long.gif", "test.gif", "synth_noise.gif", "synth_noisemove.gif", "synth_dither.gif", "synth_scene.gif", "synth_photo.gif", "corpus_base.gif", "synth_pan.gif", "rich.gif"]
+ORDER = ["synth_flat.gif", "long.gif", "test.gif", "synth_noise.gif", "synth_noisemove.gif", "synth_dither.gif", "synth_scene.gif", "synth_photo.gif", "corpus_base.gif", "tumblr.gif", "synth_pan.gif", "rich.gif"]
 
 def fmt(v, nd=2, dash=True):
     if v is None:

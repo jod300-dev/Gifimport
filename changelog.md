@@ -1,4 +1,24 @@
-# v0.5.22-beta (metodos 7 y 8: calidad, ruido y hervor, mismo tiempo)
+# v0.5.23-beta (correccion: GIFs con mucho movimiento se veian mal en los metodos 7 y 8)
+- **Corregido el fallo de v0.5.22**: en GIFs con personajes grandes que se mueven sobre un fondo quieto (p. ej. uno de 800x600 con dos
+  personajes saltando) el resultado se veia lavado y con motas (16,8 dB frente a 28,2 dB de v0.5.21) en los dos metodos. Causa: el detector
+  de grano media la desviacion de TODOS los pixeles, y en esos GIFs la mitad se mueve; tomaba el movimiento por grano (nivel 32 en vez de 0),
+  la tolerancia subia hasta ~80, el fondo fijo salia con colores mezclados y ademas se aceptaba como fondo estatico.
+- **`stab::analyzeNoise` reescrito**: el grano solo se mide en los pixeles QUIETOS (los que nunca se alejan de su mediana en ningun frame);
+  para dar por bueno un GIF con grano exige cuatro cosas a la vez: que esos pixeles cambien de verdad entre frames (raiz cuadricula media
+  >= 3), que el cambio no tenga estructura espacial (coherencia < 0,25: un borde que se mueve cambia junto con sus vecinos; el grano no),
+  que CADA pixel se desvie en CADA frame (mediana por pixel >= 3: nieve, lluvia o confeti tocan cada pixel de vez en cuando, y eso es
+  movimiento, no ruido) y que el grano promediado en ventana llegue a 6 niveles (por debajo ya no hierve con la tolerancia normal).
+  El nivel es el percentil 90 de la media en ventana del desvio del canal maximo, que es exactamente lo que compara la mascara.
+- Con grano fuerte (>= 10) la ventana es 7x7 y la tolerancia sube con el nivel (grano puro: 23 -> tolerancia 29, moda 29, como en la
+  version que se valido); con grano moderado (6-10) ventana 5x5 y tolerancia casi la normal, para que una clasificacion dudosa no pueda
+  estropear un GIF limpio.
+- Pruebas: el GIF del usuario 16,8 -> 28,26 dB (metodo 7; v0.5.21: 28,17) y 27,19 dB (metodo 8; v0.5.21: 27,20), mismo tiempo, sin fondo
+  fijo (correcto: casi todo se mueve). GIF adversarios nuevos (`tests/gen_adversarial.py`: personajes grandes que saltan, flicker de paleta
+  por frame, estrellas que titilan, nieve, lluvia, grano + salto): ninguno se toma por ruido y todos quedan a +-0,1 dB de v0.5.21.
+  Los GIF con grano siguen igual: hervor 6,14 -> 0,00 y +4,2 dB contra la imagen limpia; grano + movimiento 5,40 -> 0,05.
+- NO compilado con el SDK de Geode ni probado en GD.
+
+# v0.5.22-beta (metodos 7 y 8: calidad, ruido y hervor, mismo tiempo) -- RETIRADA por el fallo de los GIF con mucho movimiento (ver v0.5.23)
 - **Sin huecos**: `capLayers` borraba todas las formas de z > 64 aunque fueran la unica cobertura de un pixel (dibujo plano a 2000 objetos:
   48,7 dB y pixeles sin cubrir en el contorno). Ahora solo quita las de las que ningun pixel depende. Ademas las formas de la busqueda no
   sobresalen del lienzo (tolerancia 0,1 como en refine.hpp): `confineShapes` ya no tiene que encogerlas y dejar el borde al aire.
@@ -6,7 +26,7 @@
   mediana + coherencia espacial del cambio entre frames) y, si hay grano, el pixel cuenta como "distinto del fondo" solo si el cambio tiene
   estructura (ventana 7x7, tolerancia segun el grano de cada zona, motas aisladas fuera). El fondo se promedia con tolerancia segun el grano y
   se limpia con el filtro bilateral adaptativo (`denoise.hpp`, compartido con los metodos 18+). Prueba con un GIF quieta + grano: hervor 6,14 -> 0,00,
-  PSNR contra la imagen limpia +4,2 dB, tiempo -67 %. Con grano + movimiento: hervor 5,40 -> 0,06.
+  PSNR contra la imagen limpia +4,2 dB, tiempo -67 %. Con grano + movimiento: hervor 5,40 -> 0,06. (Detector reescrito en v0.5.23.)
 - **Salida anticipada** en `Geo::run` (metodos 7/8): si el error que queda es despreciable, o llevan muchas iteraciones sin colocar nada util,
   termina. Dibujo plano a 2000: 1827 ms -> 660 ms y 99 dB; GIF de 60 frames de colores planos: 10474 ms -> 1673 ms y 99 dB (antes 74 dB).
 - En escenas y fotos con movimiento el tiempo queda igual (+1-3 %) y el PSNR sube entre +0,05 y +0,15 dB; en el GIF de 32 frames donde todo
