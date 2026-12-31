@@ -96,7 +96,8 @@ inline std::vector<Shape> frame(const Image& img, const Image& bg, const Image& 
     if (!changed) return {};                                                   // frame identico al fondo: ningun objeto (y no hierve)
     // Objetivo de lo que cambia: con ruido espacial (dither, grano) se limpia con el filtro bilateral; con un GIF limpio, tal cual.
     Image clean = img;
-    const dn::Config cf = dn::choose78(dn::noiseOf(img, o.alphaThreshold));
+    // El filtro solo con grano TEMPORAL (nc.strict): un tramado fijo no hierve, y filtrarlo borraba el detalle suave del fondo.
+    const dn::Config cf = nc.strict ? dn::choose78(dn::noiseOf(img, o.alphaThreshold)) : dn::Config{};
     if (cf.mode) clean = dn::apply(img, o.alphaThreshold, cf);
     Image tg = compositeOnMean(clean, o.alphaThreshold, mr, mg, mb);
     for (size_t p = 0; p < ch.size(); ++p)
@@ -175,7 +176,7 @@ inline std::vector<Result> convertStatic(const std::vector<Image>& frames, const
         if (same0 / (double(sub.size()) * W * H) < stat78::kMinStatic - 0.05) return {};
     }
     Image bg = stat78::modeImage(sample, nc.modeTol);
-    {   // ruido espacial del fondo (tramado que no cambia: la moda temporal no lo quita): filtro bilateral solo si hace falta
+    if (nc.strict) {   // ruido espacial del fondo: filtro bilateral solo si ademas hay grano temporal
         const dn::Config cb = dn::choose78(dn::noiseOf(bg, o.alphaThreshold));
         if (cb.mode) bg = dn::apply(bg, o.alphaThreshold, cb);
     }

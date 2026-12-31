@@ -1,3 +1,8 @@
+# v0.5.24-beta (metodos 7 y 8: vuelve el detalle del fondo)
+- El filtro de suavizado de v0.5.22 borraba detalle suave del fondo (texto, pared, lineas) en GIFs con tramado fijo a `max-raster` alto.
+  Ahora solo se aplica si ademas hay grano que cambia entre frames.
+- NO compilado con el SDK de Geode ni probado en GD.
+
 # v0.5.23-beta (correccion: GIFs con mucho movimiento se veian mal en los metodos 7 y 8)
 - **Corregido el fallo de v0.5.22**: en GIFs con personajes grandes que se mueven sobre un fondo quieto (p. ej. uno de 800x600 con dos
   personajes saltando) el resultado se veia lavado y con motas (16,8 dB frente a 28,2 dB de v0.5.21) en los dos metodos. Causa: el detector

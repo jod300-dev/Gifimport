@@ -479,7 +479,7 @@ inline std::vector<Result> convertStable(const std::vector<Image>& frames, const
         nc = stab::analyzeNoise(raw);
         double frameNoise = 0;                                       // ruido espacial medido en los FRAMES (no en su mediana: si todo
         for (const Image& r : raw) frameNoise += dn::noiseOf(r, o.alphaThreshold);   // se mueve, la mediana es un calidoscopio)
-        cfgD = dn::choose78(frameNoise / double(m));
+        if (nc.strict) cfgD = dn::choose78(frameNoise / double(m));   // tramado fijo sin grano temporal: no se filtra (conserva el detalle)
         std::vector<Image> sample;
         sample.reserve(size_t(m));
         for (int k = 0; k < m; ++k) sample.push_back(cfgD.mode ? dn::apply(raw[size_t(k)], o.alphaThreshold, cfgD) : raw[size_t(k)]);
