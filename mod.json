@@ -8,7 +8,7 @@
 	},
 	"id": "patasma.gif_importer",
 	"name": "GIF Importer",
-	"version": "v0.5.24-beta",
+	"version": "v0.5.25-beta",
 	"developer": "Patasma",
 	"description": "Importa GIFs animados al editor usando Alpha triggers (o Toggle triggers, menos lag) + Spawn triggers en bucle infinito. Eliges objetos por frame y metodo de imagen (17 metodos + 18 por capas + 19 arbol de deltas + 20-29 capas LSA). Anti-lag por partes y anti-kick opcionales. BETA.",
 	"resources": {
@@ -235,11 +235,11 @@
 		},
 		"max-raster": {
 			"type": "int",
-			"default": 384,
+			"default": 512,
 			"min": 64,
 			"max": 1024,
 			"name": "Resolucion interna maxima",
-			"description": "Lado maximo (px) de la imagen de trabajo de cada frame. Mas alto = mas detalle pero mas lento."
+			"description": "Lado maximo (px) de la imagen de trabajo de cada frame. Mas alto = mas detalle (en GIF de mas de 400 px se nota mucho) pero mas lento: 512 = +40 % de tiempo, 800 = x2,4."
 		},
 		"alpha-threshold": {
 			"type": "int",

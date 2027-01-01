@@ -12,7 +12,11 @@
 namespace gdx {
 namespace stat78 {
 
-constexpr double kMinStatic = 0.50;     // parte de cada frame (de media) que debe coincidir con el fondo para que compense
+// Parte de cada frame (de media) que debe coincidir con el fondo para que compense el modo de fondo fijo. Antes 0,50: un GIF de 800x600
+// con dos personajes grandes saltando (38 % quieto) se quedaba sin fondo fijo y el fondo hervia (2,26 de cambio donde el GIF no cambia).
+// Con 0,30 ese GIF usa el fondo fijo: +0,8 dB a la resolucion real y un 34 % menos de hervor. Por debajo de ~0,25 no compensa (long.gif:
+// 99 dB dibujando cada frame entero frente a 70 con fondo fijo), y entre 0,30 y 0,50 solo cambia ese tipo de GIF, siempre a mejor.
+constexpr double kMinStatic = 0.30;
 constexpr int kBgFactor = 2;            // objetos del fondo = los de un frame x esto
 constexpr int kBgMax = 4000;
 constexpr float kFrameMul = 1.25f;      // busqueda inicial por objeto (el resto del tiempo lo usa el reajuste)

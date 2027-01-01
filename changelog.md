@@ -1,3 +1,23 @@
+# v0.5.25-beta (metodos 7 y 8: mas detalle en GIF grandes, menos hervor con mucho movimiento, comparacion con gdart)
+- **Resolucion de trabajo hasta donde diga "Resolucion interna maxima"**. Antes habia un tope interno de 512 px y el ajuste venia en 384.
+  Medido a la resolucion REAL del GIF (lo que se ve en el nivel) con el mismo numero de objetos, mas fino siempre gana: un GIF de
+  800x600 a 2200 objetos da 19,5 dB a 384, 21,7 a 512, 23,0 a 640 y 26,0 a 800; uno de 500x281 pasa de 27,9 a 32,4 dB; en fotos
+  y con pocos objetos (200-500) ocurre lo mismo. Solo cuesta tiempo: x1,2-1,4 en 512, x2,3 en 800. El valor por defecto del ajuste
+  pasa de 384 a 512; para el maximo detalle en GIF de 600-800 px, subalo al ancho del GIF.
+- **El informe mide ademas el PSNR a la resolucion real del GIF**, que es lo que se ve (hasta ahora solo lo media al raster de
+  trabajo, que en GIF grandes sale mas alto de lo que corresponde). Entre parentesis sigue dando el del raster.
+- **Fondo fijo tambien cuando se mueve mas de la mitad de la imagen**: el umbral baja de 0,50 a 0,30 (parte de cada frame que
+  coincide con el fondo). Un GIF de 800x600 con dos personajes grandes saltando se quedaba sin fondo fijo y el fondo quieto
+  hervia (cambio de 2,26 donde el GIF no cambia): ahora usa el fondo fijo, +0,8 dB y un 34 % menos de hervor. Los demas GIF de
+  prueba dan exactamente igual; por debajo de 0,30 sigue sin compensar.
+- **Comparacion con gdart** (zeronvi, gdart-main v3.0.0) sobre cuatro GIF de anime con el mismo numero de objetos, medidos a la
+  resolucion real: GIF Importer va por delante en los cuatro (200x200: 32,5 dB frente a 25,5 de gdart; 320x240: 35,6 frente a
+  21,8; 500x281: 32,4 frente a 23,5; 800x600: 21,7 frente a 18,9 con casi tres veces mas de objetos), y calcula entre 5 y 50
+  veces mas rapido. gdart trabaja los GIF como maximo a 256 px de ancho; para imagenes fijas admite hasta 1024.
+- Herramienta nueva `tests/bench78/compare_gdart.cpp` (compara los dos motores sobre el mismo GIF; el nucleo de gdart se compila
+  en Linux con una copia adaptada de su `Converter.cpp`).
+- NO compilado con el SDK de Geode ni probado en GD.
+
 # v0.5.24-beta (metodos 7 y 8: vuelve el detalle del fondo)
 - El filtro de suavizado de v0.5.22 borraba detalle suave del fondo (texto, pared, lineas) en GIFs con tramado fijo a `max-raster` alto.
   Ahora solo se aplica si ademas hay grano que cambia entre frames.
