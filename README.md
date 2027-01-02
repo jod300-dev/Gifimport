@@ -12,19 +12,6 @@ Basado en el motor del *Image Exporter*. Convierte un GIF animado en objetos de 
 
 Mas 2 Spawn de posicion en x = -30 (lanzan `L` e `I`). Total: **4N + 2 triggers** y **2N + 2 grupos**. Los grupos se asignan por encima del mas alto que use el nivel.
 
-## Metodos 7 y 8 (v0.5.25): resolucion de trabajo y comparacion con gdart
-* **"Resolucion interna maxima" manda**: la imagen de trabajo de los metodos 7 y 8 llega hasta donde diga ese ajuste (antes habia
-  ademas un tope interno de 512 px) y su valor por defecto pasa de 384 a 512. A la resolucion real del GIF, con los mismos objetos,
-  mas fino siempre gana: 800x600 a 2200 objetos pasa de 19,5 dB (384) a 21,7 (512) y 26,0 (800); 500x281 pasa de 27,9 a 32,4.
-  En GIF de 600-800 px de ancho, para el maximo detalle pon el ajuste al ancho del GIF (cuesta x2,3 de tiempo frente a 384).
-* **El informe del mod da el PSNR a la resolucion real del GIF** (lo que se ve) y, entre parentesis, el del raster de trabajo.
-* **Fondo fijo tambien con mucho movimiento**: hasta ahora se descartaba cuando mas de la mitad de la imagen cambiaba frente al
-  fondo, y entonces el fondo quieto hervia. Ahora el umbral es 0,30 en vez de 0,50 (GIF de 800x600 con dos personajes saltando:
-  +0,8 dB y un 34 % menos de hervor).
-* Frente a **gdart** (zeronvi), con el mismo numero de objetos y medidos a la resolucion real, los metodos 7 y 8 dan mas calidad
-  en los cuatro GIF de anime probados (de +2,8 a +11,4 dB) y calculan entre 5 y 50 veces mas rapido; gdart trabaja los GIF como
-  maximo a 256 px de ancho. Herramienta: `tests/bench78/compare_gdart.cpp`.
-
 ## Metodos 7 y 8 con fondo fijo (v0.5.23): sin ruido, sin hervor y mas nitidos en el mismo tiempo
 Con los ajustes por defecto ("Sin hervor" + "Fondo fijo"), si el fondo del GIF no se mueve:
 

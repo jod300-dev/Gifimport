@@ -77,18 +77,7 @@ inline double psnrRgb(const std::vector<uint8_t>& a, const std::vector<uint8_t>&
     const double mse = s / double(a.size()); return mse < 1e-9 ? 99.0 : 10.0 * std::log10(255.0 * 255.0 / mse);
 }
 
-// El resultado dibujado a un tamaño cualquiera (por defecto el del GIF): mismas formas escaladas, como las dibujara GD a tamaño real.
-inline Image renderResultAt(const Result& r, int W, int H) {
-    const int rw = std::max(1, r.rasterW), rh = std::max(1, r.rasterH);
-    std::vector<Shape> all;
-    if (r.fixed) { for (auto sh : *r.fixed) { sh.z = 0; all.push_back(sh); } }   // el fondo fijo debajo; las del frame conservan su orden
-    else all = r.shapes;
-    if (W == rw && H == rh) return renderShapes(all, W, H);
-    const double kx = double(W) / rw, ky = double(H) / rh;
-    for (auto& s : all) { s.cx = float((s.cx + 0.5) * kx - 0.5); s.cy = float((s.cy + 0.5) * ky - 0.5); s.w = float(std::max(0.5, s.w * kx)); s.h = float(std::max(0.5, s.h * ky)); }
-    return renderShapes(all, W, H);
-}
-struct Entry { Image orig, mod, diff; double psnr = 0, psnrNative = 0, holes = 0; };   // holes: % de pixeles opacos del GIF que el render deja sin cubrir
+struct Entry { Image orig, mod, diff; double psnr = 0, holes = 0; };   // holes: % de pixeles opacos del GIF que el render deja sin cubrir
 inline Entry makeEntry(const GifData& g, int gifIdx, const Result& r) {
     Entry e; Image m = renderResultImage(r); const int W = m.w, H = m.h;
     Image o = g.frames[size_t(std::clamp(gifIdx, 0, int(g.frames.size()) - 1))];
@@ -96,11 +85,6 @@ inline Entry makeEntry(const GifData& g, int gifIdx, const Result& r) {
     { size_t h = 0, tot = 0; for (size_t i = 0; i < size_t(W) * H; ++i) if (o.rgba[i * 4 + 3] >= 128) { ++tot; if (m.rgba[i * 4 + 3] == 0) ++h; } e.holes = tot ? 100.0 * double(h) / double(tot) : 0; }
     const std::vector<uint8_t> fo = flatten(o), fm = flatten(m);
     e.orig = toRgbaOpaque(fo, W, H); e.mod = toRgbaOpaque(fm, W, H); e.psnr = psnrRgb(fo, fm);
-    e.psnrNative = e.psnr;
-    if (g.w != W || g.h != H) {                                        // a la resolucion real del GIF: es lo que se ve en el nivel
-        const Image& nat = g.frames[size_t(std::clamp(gifIdx, 0, int(g.frames.size()) - 1))];
-        if (nat.w > 0 && nat.h > 0 && nat.w <= 2048 && nat.h <= 2048) e.psnrNative = psnrRgb(flatten(nat), flatten(renderResultAt(r, nat.w, nat.h)));
-    }
     std::vector<uint8_t> d(size_t(W) * H * 3); for (size_t i = 0; i < d.size(); ++i) d[i] = uint8_t(std::min(255, std::abs(int(fo[i]) - int(fm[i])) * 3));
     e.diff = toRgbaOpaque(d, W, H); return e;
 }
@@ -292,22 +276,22 @@ inline Output build(const Input& in) {
     R << "\n";
 
     // ---- comparacion con el GIF ----
-    R << "## Lo que calculo el mod frente al GIF (PSNR sobre gris: a la resolucion real del GIF = lo que se ve; entre parentesis, al raster de trabajo)\n";
+    R << "## Lo que calculo el mod frente al GIF (PSNR medido ahora, mismo raster, sobre gris)\n";
     // Solo se guardan en memoria los frames que salen en las imagenes (los demas solo aportan su PSNR): con 100 frames no se acumulan cientos de MB.
     const int nf = in.frames ? std::min<int>(N, int(in.frames->size())) : 0;
     const int cols = std::min(10, std::max(1, nf));
     std::vector<int> ovIdx; for (int c = 0; c < cols; ++c) ovIdx.push_back(nf <= 1 ? 0 : int(std::llround(double(c) * double(nf - 1) / std::max(1, cols - 1))));
     const int dtIdx[2] = {0, nf / 2};
-    std::map<int, Entry> keep; double sum = 0, mn = 1e9, sumN = 0, mnN = 1e9; int counted = 0;
+    std::map<int, Entry> keep; double sum = 0, mn = 1e9; int counted = 0;
     for (int i = 0; i < nf; ++i) {
         const Result& r = (*in.frames)[size_t(i)];
         if (r.rasterW <= 0 && r.previewImg.w <= 0) { R << "f" << i << ": sin imagen\n"; continue; }
-        Entry e = makeEntry(g, plan.idx[size_t(i)], r); sum += e.psnr; mn = std::min(mn, e.psnr); sumN += e.psnrNative; mnN = std::min(mnN, e.psnrNative); ++counted;
-        R << "f" << i << " (gif " << plan.idx[size_t(i)] << "): formas " << r.shapes.size() << "  PSNR " << std::setprecision(1) << e.psnrNative << " dB" << (e.psnrNative != e.psnr ? " (" + std::to_string(e.psnr).substr(0, 5) + " al raster)" : "") << "  huecos " << std::setprecision(3) << e.holes << "%" << (e.holes > 0.05 ? "  <-- AVISO: pixeles sin cubrir (se vera el fondo del nivel)" : "") << (r.note.empty() ? "" : "  | " + r.note) << "\n";
+        Entry e = makeEntry(g, plan.idx[size_t(i)], r); sum += e.psnr; mn = std::min(mn, e.psnr); ++counted;
+        R << "f" << i << " (gif " << plan.idx[size_t(i)] << "): formas " << r.shapes.size() << "  PSNR " << std::setprecision(1) << e.psnr << " dB  huecos " << std::setprecision(3) << e.holes << "%" << (e.holes > 0.05 ? "  <-- AVISO: pixeles sin cubrir (se vera el fondo del nivel)" : "") << (r.note.empty() ? "" : "  | " + r.note) << "\n";
         bool want = i == dtIdx[0] || i == dtIdx[1]; for (int v : ovIdx) want |= v == i;
         if (want) keep[i] = std::move(e);
     }
-    if (counted) R << "media " << std::setprecision(2) << sumN / double(counted) << " dB   minimo " << mnN << " dB" << (sumN != sum ? "   (al raster de trabajo: media " + std::to_string(sum / double(counted)).substr(0, 5) + ")" : "") << "\n";
+    if (counted) R << "media " << std::setprecision(2) << sum / double(counted) << " dB   minimo " << mn << " dB\n";
     if (in.layered) { R << "PSNR que calculo el metodo: media " << std::setprecision(2) << in.layered->psnrAvg << "  minimo " << in.layered->psnrMin << "\n"; }
     if (!in.note.empty()) R << "nota: " << in.note << "\n";
     O.informe = R.str();

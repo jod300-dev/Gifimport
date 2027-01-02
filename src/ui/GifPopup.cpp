@@ -19,7 +19,7 @@
 namespace wlay = gdx::layout;
 
 namespace {
-    constexpr char const* kModVersion = "v0.5.15-beta";
+    constexpr char const* kModVersion = "v0.5.25-beta";
     constexpr float kPopupW = wlay::kW, kPopupH = wlay::kH;
     constexpr float kPrevSize = wlay::kPrevSize;
     constexpr int kMethodCount = int(gdx::Method::Ascii);          // metodos 1-17 (el ASCII no sirve para animar)
@@ -330,7 +330,7 @@ bool GifPopup::init(EditorUI* editor) {
 
 void GifPopup::refreshLabels() {
     std::string name, desc;
-    if (layered()) {
+    if (m_method >= kLayeredIndex) {
         if (lsaKind() > 0) { name = gdx::lsa::methodName(lsaKind()); desc = gdx::lsa::methodDesc(lsaKind()); }
         else { name = treeMode() ? gdx::treeName() : gdx::layeredName(); desc = treeMode() ? gdx::treeDesc() : gdx::layeredDesc(); }
     } else {
@@ -397,7 +397,7 @@ void GifPopup::onSizeSlider(CCObject* sender) {
 void GifPopup::onFramesSlider(CCObject* sender) {
     m_maxFrames = sliderToFrames(static_cast<SliderThumb*>(sender)->getValue());
     this->refreshLabels();                      // no cambia el frame 0: solo el reparto al colocar
-    if (layered()) { this->scheduleRecompute(); return; }       // el metodo 18 reparte las capas segun los frames
+    if (layered() || m_method == 6 || m_method == 7) { this->scheduleRecompute(); return; }   // el metodo 18 (y 7/8 en video) reparte segun los frames
     if (m_hasResult && !m_build) this->applyPreview(nullptr);   // refresca el texto de estado
 }
 

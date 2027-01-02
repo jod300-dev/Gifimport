@@ -34,6 +34,8 @@ struct LsaAnim {
     // Paleta global de canales (opcional, igual que las capas 18/19): sustituye al HSV.
     std::vector<std::array<uint8_t, 3>> palette;
     int firstChannel = 2;
+    // 0 = horario de siempre (estado completo o ventana kHealWindow). >0: solo se reafirman los cambios de esa ventana (menos triggers).
+    int healWindow = 0;
 
     size_t objectCount() const { size_t n = 0; for (auto& l : layers) n += l.shapes.size(); return n; }
     bool ok() const { return W > 0 && frames >= 1 && !layers.empty() && int(vis.size()) == frames && objectCount() > 0; }

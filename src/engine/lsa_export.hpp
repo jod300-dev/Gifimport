@@ -39,10 +39,10 @@ inline Sched schedule(const LsaAnim& A) {
         if (!s.changed[size_t(f)].empty()) ++s.nSteps;
     }
     if (N < 2) s.nSteps = 0;
-    s.full = A.colorChannels == 0 && int(s.dyn.size()) <= kFullStateMaxLayers;
+    s.full = A.healWindow <= 0 && A.colorChannels == 0 && int(s.dyn.size()) <= kFullStateMaxLayers;
     int acts = 0;
     if (s.full) acts = s.nSteps * int(s.dyn.size());
-    else { s.heal = healSets(s.changed, kHealWindow); for (auto& h : s.heal) acts += int(h.size()); }
+    else { s.heal = healSets(s.changed, A.healWindow > 0 ? A.healWindow : kHealWindow); for (auto& h : s.heal) acts += int(h.size()); }
     std::set<int> v0; for (int id : A.vis[0]) v0.insert(id);
     for (int l : s.dyn) if (!v0.count(l)) s.initHide.push_back(l);
     s.hasI = !s.initHide.empty() || A.colorChannels > 0;
@@ -102,6 +102,15 @@ inline std::string buildLsaString(const LsaAnim& A, const GifPlan& plan, const G
     for (size_t i = 0; i < A.palette.size(); ++i) chOf[lay::colKey(A.palette[i][0], A.palette[i][1], A.palette[i][2])] = A.firstChannel + int(i);
     const int N = A.frames, nL = int(A.layers.size());
 
+    // Muchos objetos: GD no respeta el z-order pasado cierto numero de objetos en una misma capa Z, asi que se reparten por
+    // altura entre varias capas Z (de abajo a arriba), sin cambiar el orden de pintado.
+    std::vector<int> zLayers;
+    if (A.objectCount() > size_t(kZLayerObjects)) {
+        std::vector<long> count(size_t(S.zTotal) + 1, 0);
+        for (int l = 0; l < nL; ++l) for (auto const& sh : A.layers[size_t(l)].shapes) ++count[size_t(std::clamp<long>(S.zBase[size_t(l)] + sh.z, 0, S.zTotal))];
+        zLayers = zLayersFor(count);
+    }
+
     int next = p.baseGroup;
     std::vector<int> gLayer(size_t(nL), 0), gStep(size_t(N), 0);
     for (int l : S.dyn) gLayer[size_t(l)] = next++;
@@ -129,14 +138,16 @@ inline std::string buildLsaString(const LsaAnim& A, const GifPlan& plan, const G
             for (int f = 0; f < N; ++f) { auto& v = A.vis[size_t(f)]; it.vis[size_t(f)] = std::find(v.begin(), v.end(), l) != v.end() ? 1 : 0; }
         }
         const Result* rp = &r; const int zb = S.zBase[size_t(l)];
-        it.make = [&p, &A, &chOf, useCh, colMode, rp, group, zb](double dx, double dy, int extra) {
+        it.make = [&p, &A, &chOf, &zLayers, useCh, colMode, rp, group, zb](double dx, double dy, int extra) {
             const Result& r = *rp;
             GdExportOptions eo = p.eo;
+            eo.noEffects = A.healWindow > 0;
             eo.groupStr = group > 0 ? std::to_string(group) : std::string();
             if (extra > 0) { if (!eo.groupStr.empty()) eo.groupStr += '.'; eo.groupStr += std::to_string(extra); }
             eo.originX += dx; eo.originY += dy;
             eo.zBase = p.eo.zBase + zb;
             eo.monoFastPath = false;
+            if (!zLayers.empty()) { eo.zLayerByZ = &zLayers; eo.zLayerOrigin = p.eo.zBase; }
             if (useCh) {
                 ChannelMap cm = buildChannelMap(r);
                 eo.channels.assign(cm.colors.size(), 0);

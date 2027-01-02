@@ -188,7 +188,7 @@
 			"type": "bool",
 			"default": true,
 			"name": "Sin hervor (metodos 7 y 8)",
-			"description": "Las zonas del GIF que no se mueven usan <cg>exactamente los mismos objetos</c> en todos los frames (no hierven), se filtra el ruido del GIF y los trazos siguen los contornos. Si casi todo se mueve, cada frame se calcula entero como antes."
+			"description": "Con un GIF animado (3 a 64 frames), los metodos 7 y 8 calculan <cg>todos los frames juntos</c>: un objeto que sirve para varios frames se pone una sola vez y los frames repetidos no se pagan dos veces. Mucha mas calidad con el mismo total; tarda unos segundos. 7 gira libremente; 8 prefiere rectangulos rectos. Desactivado: cada frame por separado, como antes."
 		},
 		"fixed-background": {
 			"type": "bool",
@@ -235,11 +235,11 @@
 		},
 		"max-raster": {
 			"type": "int",
-			"default": 512,
+			"default": 384,
 			"min": 64,
 			"max": 1024,
 			"name": "Resolucion interna maxima",
-			"description": "Lado maximo (px) de la imagen de trabajo de cada frame. Mas alto = mas detalle (en GIF de mas de 400 px se nota mucho) pero mas lento: 512 = +40 % de tiempo, 800 = x2,4."
+			"description": "Lado maximo (px) de la imagen de trabajo de cada frame. Mas alto = mas detalle pero mas lento."
 		},
 		"alpha-threshold": {
 			"type": "int",

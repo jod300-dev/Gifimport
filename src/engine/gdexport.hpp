@@ -44,7 +44,29 @@ struct GdExportOptions {
     int layerBase = 3, layerInk = 5;   // B1 y T1
     // GIF: grupo(s) de los objetos (clave 57, formato "12" o "12.13"). Vacio = sin grupo.
     std::string groupStr;
+    // Reparto en capas Z (clave 24): valor para el z local (z - zLayerOrigin). nullptr = la capa por defecto del objeto.
+    const std::vector<int>* zLayerByZ = nullptr;
+    int zLayerOrigin = 0;
+    bool noEffects = false;            // sin efectos de entrada ni fundido y sin colision (claves 64, 67, 121)
 };
+
+// Objetos que admite una capa Z antes de que GD dibuje mal el orden (limite de un lote de sprites: 16384 quads, con margen).
+constexpr int kZLayerObjects = 12000;
+
+// count[z] = objetos con ese z. Devuelve la capa Z (valor de la clave 24, de abajo a arriba) de cada z.
+inline std::vector<int> zLayersFor(const std::vector<long>& count) {
+    static constexpr int kLayers[] = {-5, -3, -1, 1, 3, 5, 7, 9};       // B5 B4 B3 B2 B1 T1 T2 T3
+    std::vector<int> out(count.size(), kLayers[0]);
+    long total = 0; for (long c : count) total += c;
+    const long per = std::max<long>(kZLayerObjects, total / 8 + 1);
+    int layer = std::max(0, 3 - int(total / per) / 2);                  // centrado en B2
+    long in = 0;
+    for (size_t z = 0; z < count.size(); ++z) {
+        if (in > 0 && in + count[z] > per && layer < 7) { ++layer; in = 0; }
+        in += count[z]; out[z] = kLayers[layer];
+    }
+    return out;
+}
 
 namespace detail {
 inline void appendNum(std::string& s, double v, int decimals) {
@@ -170,7 +192,11 @@ inline std::string toGdString(const Result& r, const GdExportOptions& o) {
             out += ",21,"; out += std::to_string(o.colorChannel);
             out += ",41,1,43,"; appendGdHsv(out, s.r, s.g, s.b);
         }
-        if (layers) { out += ",24,"; out += std::to_string(s.z <= 0 ? o.layerBase : o.layerInk); }
+        if (o.zLayerByZ && !o.zLayerByZ->empty()) {
+            const int zi = std::clamp(o.zBase + int(s.z) - o.zLayerOrigin, 0, int(o.zLayerByZ->size()) - 1);
+            out += ",24,"; out += std::to_string((*o.zLayerByZ)[size_t(zi)]);
+        } else if (layers) { out += ",24,"; out += std::to_string(s.z <= 0 ? o.layerBase : o.layerInk); }
+        if (o.noEffects) out += ",64,1,67,1,121,1";
         out += ",25,"; out += std::to_string(std::max(o.zBase + s.z, 0) + o.zShift);   // SIEMPRE explícito y nunca 0 (ver zShift)
         if (!o.groupStr.empty()) { out += ",57,"; out += o.groupStr; }
         out += ",128,"; detail::appendNum(out, sx, 3);

@@ -93,10 +93,17 @@ protected:
     // Indice del metodo 18 (capas) en la lista de la ventana: va despues de los 17 metodos de imagen.
     static constexpr int kLayeredIndex = int(gdx::Method::Ascii);      // 18: capas (fondo + rests + parches)
     static constexpr int kTreeIndex = kLayeredIndex + 1;               // 19: arbol de deltas
-    bool layered() const { return m_method >= kLayeredIndex; }         // 18 y 19 comparten el flujo por capas
+    // Metodos 7 y 8 con un GIF animado y "Sin hervor": todos los frames se calculan juntos (video78.hpp) por el flujo de capas.
+    bool video78() const {
+        return (m_method == 6 || m_method == 7) && m_gif && geode::Mod::get()->getSettingValue<bool>("anti-boil") && gdx::video78Applies(makePlan());
+    }
+    bool layered() const { return m_method >= kLayeredIndex || video78(); }   // 18 y 19 comparten el flujo por capas
     bool treeMode() const { return m_method == kTreeIndex; }
-    int lsaKind() const { return m_method > kTreeIndex ? m_method - kTreeIndex : 0; }   // 1..10 = metodos 20..29
-    gdx::Method method() const { return layered() ? gdx::Method::BSP : gdx::Method(m_method); }
+    int lsaKind() const {                                              // 1..10 = metodos 20..29; 11/12 = metodos 7/8 en video
+        if (video78()) return m_method == 6 ? gdx::kVideo7 : gdx::kVideo8;
+        return m_method > kTreeIndex ? m_method - kTreeIndex : 0;
+    }
+    gdx::Method method() const { return m_method >= kLayeredIndex ? gdx::Method::BSP : gdx::Method(m_method); }
     gdx::LayeredOptions makeLayeredOptions() const;
     std::string layeredKey() const;
     gdx::Options makeOptions(int perFrame) const;

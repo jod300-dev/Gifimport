@@ -229,6 +229,42 @@ int main(int argc, char** argv) {
             ++checks;
         }
     }
+    // metodos 7 y 8 en video (video78.hpp): todos los frames juntos
+    for (int method : {kVideo7, kVideo8}) {
+        GifPlan plan = planFrames(g, 12, 1.0, 0.0);
+        if (!video78Applies(plan)) break;
+        Options o; o.budget = 80; o.maxRaster = 160; o.quality = 0;
+        LayeredOptions lo; lo.perFrame = 80; lo.method = method; lo.maxTotal = 40000;
+        const std::string name = "video metodo " + std::to_string(method == kVideo7 ? 7 : 8);
+        LayeredAnim A = buildAnim(g, plan, o, lo, nullptr, 2);
+        if (!A.ok()) { fail(name + ": no calculo nada"); continue; }
+        if (long(A.objectCount()) + animTriggerCount(A) > video78Total(lo.perFrame, plan.count(), lo.maxTotal)) fail(name + ": pasa del total pedido");
+        for (int f = 0; f < A.frames; ++f) {
+            const Result r = animFrameResult(A, f);
+            int outside = 0, ties = 0;
+            for (size_t i = 0; i < r.shapes.size(); ++i) {
+                double ex, ey; shapeExtents(r.shapes[i], ex, ey);
+                if (r.shapes[i].cx - ex < -0.2 || r.shapes[i].cx + ex > A.W + 0.2 || r.shapes[i].cy - ey < -0.2 || r.shapes[i].cy + ey > A.H + 0.2) ++outside;
+                for (size_t j = i + 1; j < r.shapes.size(); ++j) if (r.shapes[i].z == r.shapes[j].z && rectPenetration(r.shapes[i], r.shapes[j]) > 0.1) ++ties;
+            }
+            if (outside) fail(name + ": formas fuera del lienzo");
+            if (ties) fail(name + ": formas solapadas con el mismo z");
+        }
+        GifExportParams p; std::string err; const std::string str = buildAnimString(A, plan, p, &err);
+        if (str.empty()) { fail(name + ": no exporta " + err); continue; }
+        if (triggerOverlaps(str)) fail(name + ": triggers que se pisan");
+        int zero = 0; for (auto& kv : parse(str)) if (kv.count(1) && std::stoi(kv.at(1)) == p.eo.objectId && (!kv.count(25) || std::stoi(kv.at(25)) == 0)) ++zero;
+        if (zero) fail(name + ": emite z-order 0");
+        ++checks;
+    }
+    {   // reparto en capas Z: nunca mas de kZLayerObjects por capa y el orden de pintado se conserva
+        std::vector<long> count(400, 100);
+        const std::vector<int> z = zLayersFor(count);
+        std::map<int, long> per; for (size_t i = 0; i < z.size(); ++i) per[z[i]] += count[i];
+        for (auto& kv : per) if (kv.second > kZLayerObjects) fail("capas Z: demasiados objetos en una capa");
+        if (!std::is_sorted(z.begin(), z.end())) fail("capas Z: cambian el orden de pintado");
+        ++checks;
+    }
     // patron de calibracion: cadena bien formada, 115 objetos HSV + 4 de canal (2..5) + 4 Color triggers, z=300 presente, sin canal 1
     {
         GdExportOptions eo; eo.originX = 1000; eo.originY = 500;
